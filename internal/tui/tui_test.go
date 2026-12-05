@@ -484,6 +484,28 @@ func TestReviewPanel(t *testing.T) {
 	}
 }
 
+func TestShiftTabCyclesModes(t *testing.T) {
+	m, _ := testModel(t)
+	want := []agent.Mode{agent.ModePlan, agent.ModeAsk, agent.ModeReview, agent.ModeAgent}
+	for _, w := range want {
+		m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyShiftTab})
+		if got := m.app.Agent.GetMode(); got != w {
+			t.Fatalf("mode: got %s want %s", got, w)
+		}
+	}
+}
+
+func TestDashboardAnimates(t *testing.T) {
+	m, _ := testModel(t)
+	m.pulse = 0
+	first := m.View()
+	m.pulse = 1
+	second := m.View()
+	if first == second {
+		t.Fatal("dashboard does not change between animation frames")
+	}
+}
+
 func TestContextGauge(t *testing.T) {
 	m, _ := testModel(t)
 	m.app.Metrics.SetBudget(1000)

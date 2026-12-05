@@ -808,6 +808,7 @@ Keys
   ctrl+j           newline
   ctrl+p           command palette
   ctrl+b           toggle sidebar
+  shift+tab        cycle agent / plan / ask / review
   ctrl+o           expand/collapse tool cards
   ctrl+g           select the next tool card (diff navigation)
   tab              complete command / toggle focus

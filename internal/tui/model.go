@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/nimcode/nimcode/internal/permissions"
 	"github.com/nimcode/nimcode/internal/review"
 	"github.com/nimcode/nimcode/internal/tools"
+	"github.com/nimcode/nimcode/internal/version"
 )
 
 type chatItem struct {
@@ -90,6 +92,10 @@ type Model struct {
 	comparing       bool
 	memoryConfirmed int
 	memoryProposed  int
+
+	hotspots []hotspot
+	pulse    int
+	memMB    int64
 }
 
 type agentEventMsg agent.Event
@@ -202,6 +208,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tickMsg:
+		m.pulse++
+		var ms runtime.MemStats
+		runtime.ReadMemStats(&ms)
+		m.memMB = int64(ms.Alloc >> 20)
 		return m, tickCmd()
 
 	case gitInfoMsg:
@@ -318,6 +328,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.MouseMsg:
+		if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft {
+			if cmd, ok := m.handleHotspot(msg.X, msg.Y); ok {
+				return m, cmd
+			}
+		}
 		var cmd tea.Cmd
 		m.vp, cmd = m.vp.Update(msg)
 		return m, cmd
@@ -363,6 +378,9 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "esc":
 		m.statusMsg = ""
+		return m, nil
+	case "shift+tab":
+		m.cycleMode()
 		return m, nil
 	case "tab":
 		if m.focus == "input" && strings.HasPrefix(strings.TrimSpace(m.input.Value()), "/") && !strings.Contains(m.input.Value(), " ") {
@@ -450,6 +468,22 @@ func (m *Model) toolIndexes() []int {
 }
 
 // cycleTool selects the next tool card for diff navigation.
+// cycleMode rotates agent → plan → ask → review → agent.
+func (m *Model) cycleMode() {
+	modes := []agent.Mode{agent.ModeAgent, agent.ModePlan, agent.ModeAsk, agent.ModeReview}
+	cur := m.app.Agent.GetMode()
+	next := modes[0]
+	for i, mode := range modes {
+		if mode == cur {
+			next = modes[(i+1)%len(modes)]
+			break
+		}
+	}
+	m.app.SetMode(next)
+	m.activityAdd("mode: " + modeLabel(next))
+	m.notice("mode: " + modeLabel(next))
+}
+
 func (m *Model) cycleTool() {
 	idxs := m.toolIndexes()
 	if len(idxs) == 0 {
@@ -710,17 +744,31 @@ func (m *Model) View() string {
 	if !m.ready {
 		return "starting NimCode…\n"
 	}
+	m.hotspots = nil
 	header := m.headerView()
-	main := m.vp.View()
-	if sw := m.sidebarWidth(); sw > 0 {
-		main = lipgloss.JoinHorizontal(lipgloss.Top, main, m.sidebarView(sw, m.vp.Height))
+	leftW := m.leftNavWidth()
+	center := m.vp.View()
+	left := ""
+	if leftW > 0 {
+		left = m.leftNavView(leftW, m.vp.Height, 1)
 	}
+	if len(m.items) == 0 {
+		center = m.dashboardView(m.vp.Width, m.vp.Height, 1, leftW)
+	}
+	right := ""
+	if sw := m.sidebarWidth(); sw > 0 {
+		right = m.sidebarView(sw, m.vp.Height)
+	}
+	main := lipgloss.JoinHorizontal(lipgloss.Top, left, center, right)
 	switch {
-	case m.palette.open:
-		main = lipgloss.Place(m.width, m.vp.Height, lipgloss.Center, lipgloss.Center, m.paletteView())
 	case m.approval != nil:
+		m.hotspots = nil
 		main = lipgloss.Place(m.width, m.vp.Height, lipgloss.Center, lipgloss.Center, m.approvalView())
+	case m.palette.open:
+		m.hotspots = nil
+		main = lipgloss.Place(m.width, m.vp.Height, lipgloss.Center, lipgloss.Center, m.paletteView())
 	case m.confirm != nil:
+		m.hotspots = nil
 		main = lipgloss.Place(m.width, m.vp.Height, lipgloss.Center, lipgloss.Center, m.confirmView())
 	}
 	composer := m.composerView()
@@ -733,7 +781,7 @@ func (m *Model) layout() {
 		return
 	}
 	sw := m.sidebarWidth()
-	contentW := m.width - sw
+	contentW := m.width - sw - m.leftNavWidth()
 	if contentW < 20 {
 		contentW = 20
 	}
@@ -808,7 +856,7 @@ func (m *Model) statusView() string {
 	if m.streaming {
 		state = m.spinner.View() + " " + state
 	}
-	left := m.styles.Accent.Render(" "+state+" ") + m.styles.Meta.Render("│ "+m.focus+" focus")
+	left := m.styles.Accent.Render(" "+state+" ") + m.styles.Meta.Render("│ "+m.focus+" focus") + m.styles.Muted.Render(" │ v"+version.Version)
 	if m.selectedTool >= 0 {
 		pos := 0
 		for i, idx := range m.toolIndexes() {
@@ -827,7 +875,7 @@ func (m *Model) statusView() string {
 		}
 		right += "  "
 	}
-	right += ws
+	right += fmt.Sprintf("%s · %dMB", ws, m.memMB)
 	hints := "  ctrl+p commands · ctrl+o tools · tab focus · /help"
 	if m.width < 110 {
 		hints = ""
