@@ -19,6 +19,7 @@ import (
 	"github.com/nimcode/nimcode/internal/review"
 	"github.com/nimcode/nimcode/internal/sessions"
 	"github.com/nimcode/nimcode/internal/tools"
+	"github.com/nimcode/nimcode/internal/update"
 	"github.com/nimcode/nimcode/internal/verify"
 	"github.com/nimcode/nimcode/internal/workspace"
 )
@@ -657,5 +658,19 @@ func TestHoverElevation(t *testing.T) {
 	m, _ = step(t, m, tea.MouseMsg{X: card.x0, Y: card.y0, Action: tea.MouseActionMotion})
 	if m.hoverID != "card-/tools" {
 		t.Fatalf("hover not tracked: %q", m.hoverID)
+	}
+}
+
+func TestUpdateNotice(t *testing.T) {
+	m, _ := testModel(t)
+	m, _ = step(t, m, updateMsg{info: update.Info{Current: "3.2.0-dev", Latest: "9.9.9", URL: "https://example.com/rel", Newer: true}})
+	last := m.items[len(m.items)-1]
+	if last.kind != "notice" || !strings.Contains(last.text, "Update available") || !strings.Contains(last.text, "9.9.9") {
+		t.Fatalf("update notice: %+v", last)
+	}
+	before := len(m.items)
+	m, _ = step(t, m, updateMsg{info: update.Info{Current: "3.2.0-dev", Latest: "3.1.0"}})
+	if len(m.items) != before {
+		t.Fatal("notice shown when no update is available")
 	}
 }

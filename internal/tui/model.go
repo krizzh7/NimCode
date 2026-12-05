@@ -22,6 +22,7 @@ import (
 	"github.com/nimcode/nimcode/internal/permissions"
 	"github.com/nimcode/nimcode/internal/review"
 	"github.com/nimcode/nimcode/internal/tools"
+	"github.com/nimcode/nimcode/internal/update"
 	"github.com/nimcode/nimcode/internal/version"
 )
 
@@ -157,6 +158,7 @@ func (m *Model) Init() tea.Cmd {
 		m.approver.wait(),
 		m.gitInfoCmd(),
 		m.memoryCountsCmd(),
+		m.updateCheckCmd(),
 		tickCmd(),
 	)
 }
@@ -186,6 +188,23 @@ func (m *Model) gitInfoCmd() tea.Cmd {
 
 func refreshIndexCmd(a *app.App) tea.Cmd {
 	return func() tea.Msg { return indexMsg{err: a.RefreshIndex()} }
+}
+
+type updateMsg struct {
+	info update.Info
+	err  error
+}
+
+// updateCheckCmd checks for a newer release at most once per day. It never
+// blocks the UI and failures are silent.
+func (m *Model) updateCheckCmd() tea.Cmd {
+	a := m.app
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		info, err := update.CheckCached(ctx, nil, update.DefaultAPI, version.Version, update.DefaultCachePath(a.Cfg.DataDir()), 24*time.Hour)
+		return updateMsg{info: info, err: err}
+	}
 }
 
 func (m *Model) memoryCountsCmd() tea.Cmd {
@@ -326,6 +345,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.spinner, cmd = m.spinner.Update(msg)
 		if m.streaming {
 			return m, cmd
+		}
+		return m, nil
+
+	case updateMsg:
+		if msg.err == nil && msg.info.Newer {
+			m.notice(fmt.Sprintf("Update available: NimCode %s (you have %s)\n%s", msg.info.Latest, msg.info.Current, msg.info.URL))
 		}
 		return m, nil
 
