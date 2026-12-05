@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -144,5 +145,91 @@ func TestTokenStore(t *testing.T) {
 	s3, _ := OpenTokenStore(p)
 	if _, ok := s3.Get("server-a"); ok {
 		t.Fatal("delete did not persist")
+	}
+}
+
+func TestAuthorizeFlow(t *testing.T) {
+	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.ParseForm()
+		if r.PostForm.Get("code") != "code-123" || r.PostForm.Get("code_verifier") == "" {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		json.NewEncoder(w).Encode(Token{AccessToken: "flow-token", RefreshToken: "r"})
+	}))
+	defer tokenSrv.Close()
+	meta := &AuthServerMetadata{AuthorizationEndpoint: "https://auth.example/authorize", TokenEndpoint: tokenSrv.URL}
+	type result struct {
+		tok Token
+		err error
+	}
+	ch := make(chan result, 1)
+	urlCh := make(chan string, 1)
+	go func() {
+		tok, err := Authorize(context.Background(), meta, AuthorizeOptions{
+			ClientID: "client", HTTPClient: tokenSrv.Client(), Timeout: 5 * time.Second,
+			OnURL: func(u string) { urlCh <- u },
+		})
+		ch <- result{tok, err}
+	}()
+	authURL := <-urlCh
+	u, err := url.Parse(authURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := u.Query()
+	if q.Get("code_challenge") == "" || q.Get("redirect_uri") == "" || q.Get("state") == "" {
+		t.Fatalf("authorization URL missing PKCE/redirect/state: %s", authURL)
+	}
+	resp, err := http.Get(q.Get("redirect_uri") + "?code=code-123&state=" + url.QueryEscape(q.Get("state")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	select {
+	case res := <-ch:
+		if res.err != nil || res.tok.AccessToken != "flow-token" {
+			t.Fatalf("result: %+v", res)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("flow did not finish")
+	}
+}
+
+func TestAuthorizeRejectsBadState(t *testing.T) {
+	meta := &AuthServerMetadata{AuthorizationEndpoint: "https://auth.example/authorize", TokenEndpoint: "https://auth.example/token"}
+	ch := make(chan error, 1)
+	urlCh := make(chan string, 1)
+	go func() {
+		_, err := Authorize(context.Background(), meta, AuthorizeOptions{
+			ClientID: "client", Timeout: 5 * time.Second,
+			OnURL: func(u string) { urlCh <- u },
+		})
+		ch <- err
+	}()
+	authURL := <-urlCh
+	u, _ := url.Parse(authURL)
+	redirect := u.Query().Get("redirect_uri")
+	resp, err := http.Get(redirect + "?code=x&state=wrong")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	select {
+	case err := <-ch:
+		if err == nil || !strings.Contains(err.Error(), "state") {
+			t.Fatalf("err: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("flow did not finish")
+	}
+}
+
+func TestAuthorizeCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := Authorize(ctx, &AuthServerMetadata{AuthorizationEndpoint: "https://a/x"}, AuthorizeOptions{ClientID: "c", OnURL: func(string) {}})
+	if err != context.Canceled {
+		t.Fatalf("err: %v", err)
 	}
 }
