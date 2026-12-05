@@ -3,7 +3,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-required="README.md README_SHORT.md README_DEVELOPER.md README_ARCHITECTURE.md README_SECURITY.md CONTRIBUTING.md SECURITY.md SUPPORT.md CHANGELOG.md LICENSE docs/architecture.md docs/security.md docs/integration-testing.md docs/release-readiness-3.1.md docs/first-install.md docs/sharing-nimcode.md docs/releasing.md docs/provider-setup.md docs/licensing.md"
+required="README.md README_SHORT.md README_DEVELOPER.md README_ARCHITECTURE.md README_SECURITY.md CONTRIBUTING.md SECURITY.md SUPPORT.md CHANGELOG.md LICENSE docs/architecture.md docs/security.md docs/integration-testing.md docs/release-readiness-3.1.md docs/first-install.md docs/sharing-nimcode.md docs/releasing.md docs/provider-setup.md docs/licensing.md docs/configuration.md docs/troubleshooting.md docs/roadmap.md"
 bad=0
 for f in $required; do
   if [ ! -f "$f" ]; then

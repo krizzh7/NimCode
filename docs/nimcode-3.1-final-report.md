@@ -120,7 +120,7 @@ suites (`docker_integration_test.go`, `nvidia_integration_test.go`),
 `.goreleaser.yaml`, `scripts/{install,uninstall,install_test,check-docs}.sh`,
 `README_SHORT.md`, `README_DEVELOPER.md`, `README_ARCHITECTURE.md`,
 `README_SECURITY.md`, `CONTRIBUTING.md`, `SECURITY.md`, `SUPPORT.md`,
-`CHANGELOG.md`, and nine validated SVGs under `docs/assets/`.
+`CHANGELOG.md`, and nine validated SVGs under `assets/`.
 
 ## 9. Git commits
 
