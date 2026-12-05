@@ -90,6 +90,18 @@ type TeamConfig struct {
 	Models map[string]StageConfig `mapstructure:"models"`
 }
 
+// MCPServerConfig describes one Model Context Protocol server.
+type MCPServerConfig struct {
+	Command string            `mapstructure:"command"`
+	Args    []string          `mapstructure:"args"`
+	Env     map[string]string `mapstructure:"env"`
+}
+
+// MCPConfig holds MCP servers keyed by name.
+type MCPConfig struct {
+	Servers map[string]MCPServerConfig `mapstructure:"servers"`
+}
+
 // WorkspaceOptions tunes filesystem boundary checks.
 type WorkspaceOptions struct {
 	AllowCrossDevice bool `mapstructure:"allow_cross_device"`
@@ -116,6 +128,7 @@ type Config struct {
 	ReviewerModel    string           `mapstructure:"reviewer_model"`
 	ReviewerProvider string           `mapstructure:"reviewer_provider"`
 	Team             TeamConfig       `mapstructure:"team"`
+	MCP              MCPConfig        `mapstructure:"mcp"`
 	Docker           DockerConfig     `mapstructure:"docker"`
 	Permissions      PermissionConfig `mapstructure:"permissions"`
 	Session          SessionConfig    `mapstructure:"session"`
@@ -469,6 +482,11 @@ func (c *Config) Validate() error {
 	if c.ReviewerProvider != "" {
 		if _, ok := Presets[c.ReviewerProvider]; !ok {
 			problems = append(problems, fmt.Sprintf("reviewer_provider %q is not a known provider preset", c.ReviewerProvider))
+		}
+	}
+	for name, srv := range c.MCP.Servers {
+		if strings.TrimSpace(srv.Command) == "" {
+			problems = append(problems, fmt.Sprintf("mcp.servers.%s.command is required", name))
 		}
 	}
 	for role, sc := range c.Team.Models {

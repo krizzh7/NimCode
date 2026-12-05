@@ -34,24 +34,25 @@ import (
 
 // App is one running NimCode session.
 type App struct {
-	Cfg      *config.Config
-	Provider provider.Provider
-	WS       *workspace.Workspace
-	Perm     *permissions.Engine
-	Exec     *tools.Executor
-	Agent    *agent.Agent
-	Store    *sessions.Store
-	Metrics  *metrics.Metrics
-	Context  *ctxpkg.Manager
-	Index    *ctxpkg.Index
-	IndexErr error
-	Git      *gitx.Repo
-	Session  *sessions.Session
-	Approver permissions.Approver
-	Recovery *recovery.Engine
-	Team     *orchestra.Orchestrator
-	Memory   *memory.Store
-	Skills   *skills.Set
+	Cfg        *config.Config
+	Provider   provider.Provider
+	WS         *workspace.Workspace
+	Perm       *permissions.Engine
+	Exec       *tools.Executor
+	Agent      *agent.Agent
+	Store      *sessions.Store
+	Metrics    *metrics.Metrics
+	Context    *ctxpkg.Manager
+	Index      *ctxpkg.Index
+	IndexErr   error
+	Git        *gitx.Repo
+	Session    *sessions.Session
+	Approver   permissions.Approver
+	Recovery   *recovery.Engine
+	Team       *orchestra.Orchestrator
+	mcpServers []mcpServer
+	Memory     *memory.Store
+	Skills     *skills.Set
 
 	mu          sync.Mutex
 	idxMu       sync.RWMutex
@@ -145,6 +146,7 @@ func New(ctx context.Context, cfg *config.Config, approver permissions.Approver)
 	team := orchestra.New(&orchestra.AgentRunner{Agent: a.Agent, Resolve: a.resolveProvider})
 	applyStageConfig(team.Stages, cfg.Team.Models)
 	a.Team = team
+	a.startMCPServers(ctx)
 
 	var store *sessions.Store
 	if cfg.Session.Encrypt {
@@ -955,6 +957,7 @@ func (a *App) Close() error {
 		return nil
 	}
 	a.closed = true
+	a.closeMCPServers()
 	if a.Session != nil && a.Store != nil {
 		a.Session.Status = "closed"
 		_ = a.Store.Update(context.Background(), a.Session)
