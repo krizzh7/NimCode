@@ -1,0 +1,283 @@
+# NimCode
+
+**Intelligence. Engineering. Inside your terminal.**
+
+NimCode is a terminal AI coding agent and development environment written in Go.
+It understands a workspace, plans and executes engineering tasks, edits files,
+runs commands, works with Git, and streams everything through a responsive
+Bubble Tea interface. It is a single static binary: no Python, Node.js, browser,
+or separate runtime is required.
+
+```
+┌──────────────────────────────────────────────────────────────┐
+│ NimCode  Intelligence. Engineering…        model · provider ● │
+├────────────────────────────────────────────┬─────────────────┤
+│  conversation                              │ MODEL           │
+│  (streamed Markdown, tool cards, diffs)     │ PROVIDER        │
+│                                            │ TOKENS          │
+│                                            │ CONTEXT         │
+│                                            │ GIT             │
+├────────────────────────────────────────────┴─────────────────┤
+│ › composer (multiline)                                        │
+├──────────────────────────────────────────────────────────────┤
+│ state │ hints                            workspace · branch   │
+└──────────────────────────────────────────────────────────────┘
+```
+
+## Features
+
+- **Real tool-using agent** with an iterative reason → act → observe loop,
+  a configurable step limit (default 20), cancellation, and structured errors.
+- **Four modes:** `agent` (autonomous), `plan` (read-only planning), `ask`
+  (read-only Q&A), and `review` (severity-ranked change review).
+- **Provider independence:** NVIDIA NIM (default), OpenAI, OpenRouter, Ollama,
+  and any OpenAI-compatible endpoint, including SSE streaming and streamed
+  tool-call argument accumulation.
+- **Workspace intelligence:** recursive indexing, `.gitignore` handling,
+  language/symbol/import extraction, build-system detection, relevance
+  scoring, and token-budgeted context packing.
+- **13 tools:** read/write/edit file, list/search files, shell, Git status,
+  diff, log, branch, create branch, commit, and checkpoint restore.
+- **Defense in depth:** canonical-path workspace containment, strict tool
+  argument validation, a centralized permission engine, and always-explicit
+  approval for destructive operations.
+- **Git-native:** status, diffs, branches, commits, and hidden-ref checkpoints
+  with restore.
+- **Durable sessions** in SQLite with resume, search, export (Markdown/JSON),
+  and deletion.
+- **Polished TUI:** Catppuccin Mocha (default), Tokyo Night, and Monochrome
+  themes; command palette; sidebar; streaming viewport; tool cards with diffs;
+  inline approval prompts; responsive layout.
+
+## Installation
+
+Requirements: Go 1.25+ (the module toolchain may select a newer version).
+
+```sh
+git clone <repository> nimcode
+cd nimcode
+go build -trimpath -o nimcode ./cmd/nimcode
+install -m 0755 nimcode ~/.local/bin/nimcode
+```
+
+The SQLite driver is pure Go (`modernc.org/sqlite`), so the binary is static
+apart from libc-free Go runtime requirements.
+
+## Quick start
+
+```sh
+export NVIDIA_API_KEY=nvapi-...      # never put keys in config files
+nimcode init                         # optional starter config
+nimcode                              # launch the TUI
+nimcode run "add a --verbose flag and update the tests"
+```
+
+## Configuration
+
+Default location: `~/.config/nimcode/config.yaml`. Precedence is
+**defaults → YAML file → `NIMCODE_*` environment variables → CLI flags**.
+Secrets are read only from the environment variable named by `api_key_env`;
+a config file containing `api_key`, `token`, `password`, or `secret` is rejected.
+
+```yaml
+provider: nvidia
+model: meta/llama-3.1-70b-instruct
+base_url: https://integrate.api.nvidia.com/v1
+api_key_env: NVIDIA_API_KEY
+workspace: ""
+theme: mocha              # mocha | tokyo | mono
+sidebar: true
+auto_approve: false
+shell_timeout: 30s
+request_timeout: 5m
+max_steps: 20
+context_budget: 12000
+log_level: info
+exclude: [.git, node_modules, vendor, dist, .nimcode]
+models:
+  - meta/llama-3.1-70b-instruct
+docker:
+  enabled: false
+  image: debian:bookworm-slim
+  network: false
+  memory: 512m
+  cpus: "1"
+  shell: bash
+permissions:
+  trust_reads: true
+  allow_destructive: false
+session:
+  data_dir: ""
+```
+
+`nimcode config` prints the resolved configuration without secrets.
+
+### Providers
+
+| Provider   | Base URL                              | Key variable        |
+|------------|---------------------------------------|---------------------|
+| `nvidia`   | `https://integrate.api.nvidia.com/v1`  | `NVIDIA_API_KEY`    |
+| `openai`   | `https://api.openai.com/v1`            | `OPENAI_API_KEY`    |
+| `openrouter` | `https://openrouter.ai/api/v1`       | `OPENROUTER_API_KEY`|
+| `ollama`   | `http://127.0.0.1:11434/v1`            | (none)              |
+| `custom`   | set `--base-url`                      | `--api-key-env`     |
+
+```sh
+nimcode --provider openai --model gpt-4o-mini
+nimcode --provider ollama --model llama3.1
+nimcode --provider custom --base-url http://localhost:8000/v1 \
+        --api-key-env MY_KEY --model my-model
+```
+
+NIMCode detects endpoints that reject `tools` or `stream_options` and retries
+without them, so partially compatible servers still work (tool calling is
+simply unavailable there).
+
+## Using the TUI
+
+| Key | Action |
+|-----|--------|
+| `enter` | send |
+| `ctrl+j` / `alt+enter` | newline (`shift+enter` where the terminal reports it) |
+| `ctrl+p` | command palette (fuzzy search) |
+| `ctrl+b` | toggle sidebar |
+| `ctrl+o` | expand/collapse tool cards |
+| `tab` | complete a slash command, or switch focus between composer and conversation |
+| `pgup` / `pgdn` | scroll conversation |
+| `j` / `k` | scroll while the conversation is focused |
+| `ctrl+c` | cancel the running agent, or quit |
+| `ctrl+d` | quit when the composer is empty |
+
+## Commands
+
+Slash commands in the TUI, also usable from the command palette:
+
+```
+/help /model /provider /theme /agent /plan /ask /review
+/context /map /diff /git /commit /checkpoint /resume /export
+/stats /permissions /clear /compact /quit
+```
+
+CLI:
+
+```
+nimcode                launch the TUI
+nimcode run [prompt]   one headless agent task (stdin if no prompt)
+nimcode version
+nimcode init           write a starter config
+nimcode config         print resolved config
+nimcode doctor         environment checks
+nimcode sessions list|show <id>|delete <id>
+```
+
+## Security model
+
+- **Workspace containment.** Every file tool resolves paths canonically
+  (`filepath.Abs` + `filepath.EvalSymlinks` of the longest existing prefix) and
+  compares with `filepath.Rel`, never a string prefix. Traversal, absolute
+  escapes, symlink escapes, prefix siblings, cross-device mounts (unless
+  allowed), and known credential locations (`~/.ssh`, `~/.aws`, …) are rejected.
+- **Validation.** Tool arguments are parsed strictly and checked against the
+  declared schema (required, unknown fields, types, enums) before execution.
+  Model output never bypasses this.
+- **Permissions.** The engine is independent of the TUI. Reads are trusted by
+  default; writes, shell commands, and Git writes ask. Auto-approval can cover
+  non-destructive work only. Destructive commands (for example `rm -rf`,
+  `git reset --hard`, `mkfs`) and checkpoint restores always require explicit
+  human approval.
+- **Shell execution.** Host commands are ordinary subprocesses and are **not
+  sandboxed**; they run in the workspace with a 30s default timeout, bounded
+  output, and process-group cancellation. Docker mode is the isolated option.
+- **Credentials.** API keys live in memory and are never written to config,
+  sessions, logs, or errors; log output is redacted by shape and by value.
+
+See [docs/security.md](docs/security.md) for the full threat model and
+[docs/architecture.md](docs/architecture.md) for the design.
+
+### Docker isolation
+
+```sh
+nimcode --docker        # requires Docker and the configured image
+```
+
+The container mounts only the workspace, runs unprivileged with all Linux
+capabilities dropped, `no-new-privileges`, a read-only root filesystem, a
+tmpfs `/tmp`, memory/CPU/PID limits, and no network unless `docker.network: true`.
+The Docker socket is never mounted. Docker is unavailable in some environments;
+NimCode reports that clearly instead of pretending to isolate.
+
+## Sessions
+
+Stored in `~/.local/share/nimcode/nimcode.db` (override with
+`session.data_dir` or `NIMCODE_DATA_DIR`). Every turn is saved automatically.
+`/resume` lists and restores sessions; `/export md|json` writes to
+`~/.local/share/nimcode/exports/`. Content is credential-redacted before it is
+persisted.
+
+## Development
+
+```sh
+go mod tidy
+go vet ./...
+go test ./...
+go test -race ./...
+go build -trimpath -o nimcode ./cmd/nimcode
+```
+
+Project layout:
+
+```
+cmd/nimcode        entry point
+internal/
+  agent            model/tool loop, modes
+  app              runtime wiring
+  cli              Cobra commands
+  commands         slash-command parser and catalog
+  config           YAML/env/flags, validation
+  context          workspace indexer and context packer
+  conv             conversation message types
+  diff             unified diffs
+  gitx             Git operations
+  logx             structured, redacting logs
+  metrics          session measurements
+  permissions      centralized approval policy
+  provider         provider interface
+  provider/openai  OpenAI-compatible client and SSE parser
+  redact           credential redaction
+  sandbox          host/Docker shell execution
+  sessions         SQLite persistence
+  tools            tool schemas, validation, execution
+  tui              Bubble Tea interface
+  version          release identifier
+  workspace        filesystem containment
+```
+
+## Known limitations
+
+- Host shell execution is not a security sandbox; use `--docker` for isolation.
+- Git checkpoints cover tracked changes only (the same limitation as
+  `git stash create`); untracked files are not captured.
+- Context sizing uses an approximate token estimate (bytes/4), not a
+  provider-specific tokenizer.
+- Tool calling requires a provider that supports it; NimCode degrades to plain
+  chat when an endpoint rejects tools.
+- `shift+enter` depends on terminal support; `ctrl+j` always inserts a newline.
+- One workspace per process; there is no multi-root indexing.
+
+## Troubleshooting
+
+- **"API key is not set"** — export the variable shown by `nimcode config`
+  (`NVIDIA_API_KEY` by default). Keys in the config file are rejected.
+- **"provider returned HTTP 400 … tools"** — the endpoint does not support tool
+  calling; NimCode retries without tools automatically.
+- **TUI looks garbled** — use a UTF-8 terminal with 256-color or truecolor
+  support, or `/theme mono`.
+- **Commands time out** — raise `shell_timeout` or use a faster command;
+  timeouts kill the whole process group.
+- **`docker: command not found`** — install Docker or drop `--docker`.
+- **Session database locked** — only one NimCode process should write to a data
+  dir; SQLite busy timeouts handle short contention.
+
+## License
+
+See the repository license.
