@@ -82,7 +82,9 @@ or separate runtime is required.
 
 ## Installation
 
-### Release installer (recommended)
+### Release installer (Linux/macOS)
+
+Once a public release has been published:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/krizzh7/NimCode/master/scripts/install.sh | sh
@@ -92,6 +94,10 @@ The installer detects OS/architecture, downloads the official release archive,
 verifies its SHA-256 checksum, and installs to `~/.local/bin`. It never executes
 the downloaded binary. Pin a version with `--version`, choose a directory with
 `--dir`, and pass `--force` to overwrite non-interactively.
+
+Until a release exists, this command cannot succeed; use the source install
+below. See [docs/first-install.md](docs/first-install.md) for Windows and a
+step-by-step walkthrough.
 
 ### From source
 
@@ -104,8 +110,10 @@ go build -trimpath -o nimcode ./cmd/nimcode
 install -m 0755 nimcode ~/.local/bin/nimcode
 ```
 
-`go install github.com/nimcode/nimcode/cmd/nimcode@latest` works once the module
-is published and resolvable by the Go proxy.
+`go install` is not usable yet: the module path is `github.com/nimcode/nimcode`
+while the repository is `github.com/krizzh7/NimCode`, so the proxy cannot
+resolve it. See [docs/releasing.md](docs/releasing.md#module-path) for the two
+options; use the source build or a release archive meanwhile.
 
 Uninstall with `scripts/uninstall.sh`; it removes only the binary and keeps
 configuration, sessions, and memories.
@@ -371,9 +379,9 @@ verified versus unverified.
 
 ## License
 
-No license file has been added to this repository yet. Until the project owner
-chooses and commits one, the code is not licensed for redistribution. This is
-recorded as a release action item; it is not an implied grant.
+Apache License 2.0. See [LICENSE](LICENSE) and
+[docs/licensing.md](docs/licensing.md) for the rationale and a comparison with
+MIT and GPL-3.0.
 
 ## Documentation
 
@@ -382,6 +390,8 @@ recorded as a release action item; it is not an implied grant.
 - [README_ARCHITECTURE.md](README_ARCHITECTURE.md) — architecture entry point
 - [README_SECURITY.md](README_SECURITY.md) — security summary
 - [docs/architecture.md](docs/architecture.md) · [docs/security.md](docs/security.md)
+- [docs/first-install.md](docs/first-install.md) · [docs/provider-setup.md](docs/provider-setup.md)
+- [docs/sharing-nimcode.md](docs/sharing-nimcode.md) · [docs/releasing.md](docs/releasing.md) · [docs/licensing.md](docs/licensing.md)
 - [docs/integration-testing.md](docs/integration-testing.md)
 - [docs/release-readiness-3.1.md](docs/release-readiness-3.1.md)
 - [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) · [SUPPORT.md](SUPPORT.md) · [CHANGELOG.md](CHANGELOG.md)

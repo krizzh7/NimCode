@@ -18,7 +18,7 @@ builds:
       - -s -w
       - -X github.com/nimcode/nimcode/internal/version.Version={{ .Version }}
       - -X github.com/nimcode/nimcode/internal/version.Commit={{ .ShortCommit }}
-      - -X github.com/nimcode/nimcode/internal/version.Date={{ .CommitDate.Format "2006-01-02T15:04:05Z07:00" }}
+      - -X github.com/nimcode/nimcode/internal/version.Date={{ .CommitDate }}
     goos:
       - linux
       - darwin
@@ -30,6 +30,11 @@ builds:
 archives:
   - name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     formats: [tar.gz]
+    files:
+      - README_SHORT.md
+      - CHANGELOG.md
+      - LICENSE
+      - docs/first-install.md
     format_overrides:
       - goos: windows
         formats: [zip]
