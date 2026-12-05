@@ -121,6 +121,9 @@ func New(ctx context.Context, cfg *config.Config, approver permissions.Approver)
 		ToolTimeout: 2 * time.Minute,
 		Exclude:     cfg.Exclude,
 	}
+	if cfg.APIKeyEnv != "" {
+		shell.ScrubEnv = []string{cfg.APIKeyEnv}
+	}
 	a.Agent = agent.New(prov, a.Exec, agent.ModeAgent, ws.Root)
 	a.Agent.MaxSteps = cfg.MaxSteps
 	a.Agent.HistoryBudget = cfg.HistoryBudget
