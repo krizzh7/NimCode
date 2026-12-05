@@ -358,6 +358,35 @@ func (m *Model) executeSlash(raw string) tea.Cmd {
 			"\nprovider: " + m.app.Cfg.Provider + "  model: " + m.app.Cfg.Model +
 			"\nlicense: Apache-2.0\nhttps://github.com/krizzh7/NimCode")
 
+	case "skills":
+		if m.app.Skills == nil || m.app.Skills.Count() == 0 {
+			m.notice("no skills found\nAdd Markdown skills under .nimcode/skills/ or the data directory's skills/")
+			return nil
+		}
+		var b strings.Builder
+		fmt.Fprintf(&b, "%d skills:\n", m.app.Skills.Count())
+		for _, sk := range m.app.Skills.List() {
+			fmt.Fprintf(&b, "  %-24s %s\n", sk.Name, truncate(sk.Description, 80))
+		}
+		b.WriteString("\nActivate with /skill <name> for the next request.")
+		m.notice(strings.TrimRight(b.String(), "\n"))
+
+	case "skill":
+		if len(cmd.Args) == 0 {
+			m.errored("usage: /skill <name|off>")
+			return nil
+		}
+		if cmd.Args[0] == "off" {
+			m.app.ClearSkill()
+			m.notice("skill cleared")
+			return nil
+		}
+		if err := m.app.ActivateSkill(cmd.Args[0]); err != nil {
+			m.errored(err.Error())
+		} else {
+			m.notice("skill active for the next message: " + cmd.Args[0])
+		}
+
 	case "resume":
 		m.runResume(cmd.Args)
 
