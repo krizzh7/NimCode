@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="720" viewBox="0 0 1200 720" role="img" aria-label="NimCode architecture">
+  <rect width="1200" height="720" fill="#1e1e2e"/>
+  <text x="60" y="72" font-family="ui-monospace, Menlo, monospace" font-size="30" font-weight="700" fill="#cdd6f4">NimCode architecture</text>
+  <text x="60" y="100" font-family="ui-monospace, Menlo, monospace" font-size="15" fill="#7f849c">Layered packages: policy is independent of presentation</text>
+  <g font-family="ui-monospace, Menlo, monospace">
+    <rect x="60" y="130" width="1080" height="70" rx="12" fill="#313244" stroke="#45475a"/>
+    <text x="84" y="162" font-size="17" fill="#89b4fa" font-weight="700">cmd/nimcode → internal/cli</text>
+    <text x="84" y="184" font-size="13" fill="#a6adc8">Cobra commands: TUI, run, team, review, verify, memory, benchmark, compare, deps, sessions</text>
+
+    <rect x="60" y="220" width="1080" height="70" rx="12" fill="#313244" stroke="#45475a"/>
+    <text x="84" y="252" font-size="17" fill="#cba6f7" font-weight="700">internal/app</text>
+    <text x="84" y="274" font-size="13" fill="#a6adc8">Runtime wiring: config, provider, workspace, permissions, tools, agent, sessions, memory, recovery, team</text>
+
+    <rect x="60" y="310" width="252" height="90" rx="12" fill="#1e1e2e" stroke="#89b4fa"/>
+    <text x="84" y="342" font-size="16" fill="#89b4fa" font-weight="700">agent</text>
+    <text x="84" y="364" font-size="12" fill="#a6adc8">model/tool loop, modes</text>
+    <text x="84" y="382" font-size="12" fill="#a6adc8">compaction, project memory</text>
+
+    <rect x="332" y="310" width="252" height="90" rx="12" fill="#1e1e2e" stroke="#a6e3a1"/>
+    <text x="356" y="342" font-size="16" fill="#a6e3a1" font-weight="700">orchestra</text>
+    <text x="356" y="364" font-size="12" fill="#a6adc8">architect → developer</text>
+    <text x="356" y="382" font-size="12" fill="#a6adc8">→ reviewer → testing → security</text>
+
+    <rect x="604" y="310" width="252" height="90" rx="12" fill="#1e1e2e" stroke="#f9e2af"/>
+    <text x="628" y="342" font-size="16" fill="#f9e2af" font-weight="700">verify · review</text>
+    <text x="628" y="364" font-size="12" fill="#a6adc8">real test execution, bounded repair</text>
+    <text x="628" y="382" font-size="12" fill="#a6adc8">grounded findings, severity</text>
+
+    <rect x="876" y="310" width="264" height="90" rx="12" fill="#1e1e2e" stroke="#f38ba8"/>
+    <text x="900" y="342" font-size="16" fill="#f38ba8" font-weight="700">recovery · memory</text>
+    <text x="900" y="364" font-size="12" fill="#a6adc8">task checkpoints, attributed restore</text>
+    <text x="900" y="382" font-size="12" fill="#a6adc8">provenance, confidence, trust gate</text>
+
+    <rect x="60" y="430" width="1080" height="70" rx="12" fill="#313244" stroke="#45475a"/>
+    <text x="84" y="462" font-size="17" fill="#94e2d5" font-weight="700">tools · provider/openai · sessions · context · gitx · bench</text>
+    <text x="84" y="484" font-size="13" fill="#a6adc8">Schema-validated tools · SSE streaming/retries · SQLite · incremental index and graph · Git · benchmarks</text>
+
+    <rect x="60" y="520" width="1080" height="70" rx="12" fill="#313244" stroke="#45475a"/>
+    <text x="84" y="552" font-size="17" fill="#fab387" font-weight="700">workspace · sandbox · permissions</text>
+    <text x="84" y="574" font-size="13" fill="#a6adc8">Canonical containment · host/Docker execution · centralized approval policy</text>
+
+    <rect x="60" y="610" width="1080" height="70" rx="12" fill="#313244" stroke="#45475a"/>
+    <text x="84" y="642" font-size="17" fill="#b4befe" font-weight="700">tui</text>
+    <text x="84" y="664" font-size="13" fill="#a6adc8">Bubble Tea · Lip Gloss · Bubbles · Glamour: renders immutable events, never decides policy</text>
+  </g>
+</svg>

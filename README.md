@@ -82,14 +82,33 @@ or separate runtime is required.
 
 ## Installation
 
+### Release installer (recommended)
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/krizzh7/NimCode/master/scripts/install.sh | sh
+```
+
+The installer detects OS/architecture, downloads the official release archive,
+verifies its SHA-256 checksum, and installs to `~/.local/bin`. It never executes
+the downloaded binary. Pin a version with `--version`, choose a directory with
+`--dir`, and pass `--force` to overwrite non-interactively.
+
+### From source
+
 Requirements: Go 1.25+ (the module toolchain may select a newer version).
 
 ```sh
-git clone <repository> nimcode
-cd nimcode
+git clone https://github.com/krizzh7/NimCode
+cd NimCode
 go build -trimpath -o nimcode ./cmd/nimcode
 install -m 0755 nimcode ~/.local/bin/nimcode
 ```
+
+`go install github.com/nimcode/nimcode/cmd/nimcode@latest` works once the module
+is published and resolvable by the Go proxy.
+
+Uninstall with `scripts/uninstall.sh`; it removes only the binary and keeps
+configuration, sessions, and memories.
 
 The SQLite driver is pure Go (`modernc.org/sqlite`), so the binary is static
 apart from libc-free Go runtime requirements.
@@ -352,4 +371,17 @@ verified versus unverified.
 
 ## License
 
-See the repository license.
+No license file has been added to this repository yet. Until the project owner
+chooses and commits one, the code is not licensed for redistribution. This is
+recorded as a release action item; it is not an implied grant.
+
+## Documentation
+
+- [README_SHORT.md](README_SHORT.md) — one-screen overview
+- [README_DEVELOPER.md](README_DEVELOPER.md) — build, test, and contribute
+- [README_ARCHITECTURE.md](README_ARCHITECTURE.md) — architecture entry point
+- [README_SECURITY.md](README_SECURITY.md) — security summary
+- [docs/architecture.md](docs/architecture.md) · [docs/security.md](docs/security.md)
+- [docs/integration-testing.md](docs/integration-testing.md)
+- [docs/release-readiness-3.1.md](docs/release-readiness-3.1.md)
+- [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) · [SUPPORT.md](SUPPORT.md) · [CHANGELOG.md](CHANGELOG.md)
