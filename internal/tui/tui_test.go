@@ -15,6 +15,7 @@ import (
 	"github.com/nimcode/nimcode/internal/metrics"
 	"github.com/nimcode/nimcode/internal/permissions"
 	"github.com/nimcode/nimcode/internal/provider"
+	"github.com/nimcode/nimcode/internal/review"
 	"github.com/nimcode/nimcode/internal/sessions"
 	"github.com/nimcode/nimcode/internal/tools"
 	"github.com/nimcode/nimcode/internal/workspace"
@@ -420,5 +421,69 @@ func TestResumeSearchAndDelete(t *testing.T) {
 	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")})
 	if _, err := m.app.Store.Get(context.Background(), m.app.Session.ID); err == nil {
 		t.Fatal("session was not deleted")
+	}
+}
+
+func TestToolNavigationAndActivity(t *testing.T) {
+	m, _ := testModel(t)
+	m.events = make(chan agent.Event, 8)
+	m.streaming = true
+	c1 := tools.Call{ID: "1", Name: "read_file"}
+	c2 := tools.Call{ID: "2", Name: "git_status"}
+	m, _ = step(t, m, agentEventMsg(agent.Event{Kind: agent.EventToolStart, Call: &c1}))
+	m, _ = step(t, m, agentEventMsg(agent.Event{Kind: agent.EventToolStart, Call: &c2}))
+	if len(m.activity) == 0 {
+		t.Fatal("activity timeline is empty")
+	}
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyCtrlG})
+	if m.selectedTool != 0 {
+		t.Fatalf("selected %d", m.selectedTool)
+	}
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyCtrlG})
+	if m.selectedTool != 1 {
+		t.Fatalf("selected %d", m.selectedTool)
+	}
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyCtrlO})
+	if !m.items[1].expanded || m.items[0].expanded {
+		t.Fatalf("toggle affected the wrong card: %+v", m.items)
+	}
+	out := tools.Outcome{Call: c1, Result: tools.Result{Duration: 10 * time.Millisecond}}
+	m, _ = step(t, m, agentEventMsg(agent.Event{Kind: agent.EventToolEnd, Outcome: &out}))
+	if m.toolOK != 1 || m.toolTime != 10*time.Millisecond {
+		t.Fatalf("tool stats: ok=%d time=%s", m.toolOK, m.toolTime)
+	}
+	if !strings.Contains(m.View(), "TOOLS") {
+		t.Fatal("sidebar does not show tool stats")
+	}
+}
+
+func TestReviewPanel(t *testing.T) {
+	m, _ := testModel(t)
+	rep := review.Report{
+		Files: 1, Added: 1,
+		Findings: []review.Finding{{
+			Rule: "insecure-tls", Severity: review.High, File: "a.go", Line: 3,
+			Title: "disables TLS verification", Detail: "fix it",
+		}},
+	}
+	m, _ = step(t, m, reviewMsg{report: rep})
+	if len(m.items) != 1 || m.items[0].kind != "review" {
+		t.Fatalf("items: %+v", m.items)
+	}
+	if m.reviewCount != 1 || m.reviewWorst != review.High {
+		t.Fatalf("panel state: count=%d worst=%s", m.reviewCount, m.reviewWorst)
+	}
+	v := m.View()
+	if !strings.Contains(v, "REVIEW") || !strings.Contains(v, "disables TLS verification") {
+		t.Fatalf("view missing review panel:\n%s", v)
+	}
+}
+
+func TestContextGauge(t *testing.T) {
+	m, _ := testModel(t)
+	m.app.Metrics.SetBudget(1000)
+	m.app.Metrics.SetContextTokens(500)
+	if !strings.Contains(m.View(), "50%") {
+		t.Fatal("context utilization gauge missing")
 	}
 }

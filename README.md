@@ -28,14 +28,21 @@ or separate runtime is required.
 
 - **Real tool-using agent** with an iterative reason → act → observe loop,
   a configurable step limit (default 20), cancellation, and structured errors.
+- **Specialist team orchestration:** a sequential architect → developer →
+  reviewer → testing → security pipeline (`/team`), with per-stage modes, step
+  budgets, completion criteria, and file-overlap detection.
+- **Independent review engine:** deterministic diff rules plus validated model
+  findings, severity levels, and file:line references (`/review`, `nimcode review`).
+- **Task checkpoints and recovery:** failed tasks can be inspected and restored
+  file-by-file without discarding unrelated or post-task user changes (`/recover`).
 - **Four modes:** `agent` (autonomous), `plan` (read-only planning), `ask`
   (read-only Q&A), and `review` (severity-ranked change review).
 - **Provider independence:** NVIDIA NIM (default), OpenAI, OpenRouter, Ollama,
   and any OpenAI-compatible endpoint, including SSE streaming and streamed
   tool-call argument accumulation.
-- **Workspace intelligence:** recursive indexing, `.gitignore` handling,
-  language/symbol/import extraction, build-system detection, relevance
-  scoring, and token-budgeted context packing.
+- **Workspace intelligence:** persistent incremental indexing, `.gitignore`
+  handling, language/symbol/import extraction, cross-file references, build
+  system detection, relevance scoring, and token-budgeted context packing.
 - **13 tools:** read/write/edit file, list/search files, shell, Git status,
   diff, log, branch, create branch, commit, and checkpoint restore.
 - **Defense in depth:** canonical-path workspace containment, strict tool
@@ -46,8 +53,9 @@ or separate runtime is required.
 - **Durable sessions** in SQLite with resume, search, export (Markdown/JSON),
   and deletion.
 - **Polished TUI:** Catppuccin Mocha (default), Tokyo Night, and Monochrome
-  themes; command palette; sidebar; streaming viewport; tool cards with diffs;
-  inline approval prompts; responsive layout.
+  themes; command palette; sidebar with context gauge, activity timeline, tool
+  history, and review counts; streaming viewport; tool cards with diffs and
+  card navigation; inline approval prompts; responsive layout.
 
 ## Installation
 
@@ -93,6 +101,7 @@ request_timeout: 5m
 max_steps: 20
 context_budget: 12000
 log_level: info
+reviewer_model: ""       # optional separate model for /review
 exclude: [.git, node_modules, vendor, dist, .nimcode]
 models:
   - nvidia/nemotron-3.5-lightning-30b-a3b
@@ -154,8 +163,8 @@ Slash commands in the TUI, also usable from the command palette:
 
 ```
 /help /model /provider /theme /agent /plan /ask /review
-/context /map /diff /git /commit /checkpoint /resume /export
-/stats /permissions /clear /compact /quit
+/context /map /diff /git /commit /checkpoint /recover /team
+/resume /export /stats /permissions /clear /compact /quit
 ```
 
 CLI:
@@ -163,11 +172,13 @@ CLI:
 ```
 nimcode                launch the TUI
 nimcode run [prompt]   one headless agent task (stdin if no prompt)
+nimcode team [task]    run the specialist pipeline headlessly
+nimcode review         review uncommitted changes (--no-model for rules only)
 nimcode version
 nimcode init           write a starter config
 nimcode config         print resolved config
 nimcode doctor         environment checks
-nimcode sessions list|show <id>|delete <id>
+nimcode sessions list|show <id>|search <q>|delete <id>
 ```
 
 ## Security model
@@ -240,10 +251,13 @@ internal/
   gitx             Git operations
   logx             structured, redacting logs
   metrics          session measurements
+  orchestra        sequential specialist pipeline
   permissions      centralized approval policy
   provider         provider interface
   provider/openai  OpenAI-compatible client and SSE parser
+  recovery         task checkpoints and attributed restore
   redact           credential redaction
+  review           deterministic and validated model review
   sandbox          host/Docker shell execution
   sessions         SQLite persistence
   tools            tool schemas, validation, execution
@@ -255,14 +269,23 @@ internal/
 ## Known limitations
 
 - Host shell execution is not a security sandbox; use `--docker` for isolation.
+- Docker isolation was argument-verified but not executed in the build
+  environment (no container runtime). Authenticated NVIDIA generation was not
+  verified either (no API key); the endpoint and error paths were.
 - Git checkpoints cover tracked changes only (the same limitation as
-  `git stash create`); untracked files are not captured.
+  `git stash create`); task recovery covers tool-attributed files and reports
+  unattributed changes instead of restoring them.
 - Context sizing uses an approximate token estimate (bytes/4), not a
   provider-specific tokenizer.
 - Tool calling requires a provider that supports it; NimCode degrades to plain
   chat when an endpoint rejects tools.
 - `shift+enter` depends on terminal support; `ctrl+j` always inserts a newline.
 - One workspace per process; there is no multi-root indexing.
+- Conversation history is not auto-compacted; use `/compact`.
+- Model-comparison UI is not implemented.
+
+See [docs/audit-2.0.md](docs/audit-2.0.md) for the 2.0 audit and what is
+verified versus unverified.
 
 ## Troubleshooting
 

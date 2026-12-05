@@ -19,14 +19,16 @@ import (
 	"github.com/nimcode/nimcode/internal/agent"
 	"github.com/nimcode/nimcode/internal/app"
 	"github.com/nimcode/nimcode/internal/permissions"
+	"github.com/nimcode/nimcode/internal/review"
 	"github.com/nimcode/nimcode/internal/tools"
 )
 
 type chatItem struct {
-	kind     string // user, assistant, notice, error, tool
+	kind     string // user, assistant, notice, error, tool, review
 	text     string
 	call     *tools.Call
 	outcome  *tools.Outcome
+	report   *review.Report
 	state    string
 	expanded bool
 	at       time.Time
@@ -74,6 +76,14 @@ type Model struct {
 	gitBranch         string
 	changed           int
 	sessionStart      time.Time
+
+	activity     []string
+	toolOK       int
+	toolFail     int
+	toolTime     time.Duration
+	reviewCount  int
+	reviewWorst  review.Severity
+	selectedTool int
 }
 
 type agentEventMsg agent.Event
@@ -83,6 +93,7 @@ type gitInfoMsg struct {
 	changed int
 }
 type tickMsg time.Time
+type indexMsg struct{ err error }
 
 // New builds the TUI model.
 func New(a *app.App, approver *Approver) *Model {
@@ -99,6 +110,7 @@ func New(a *app.App, approver *Approver) *Model {
 		sessionStart: time.Now(),
 		focus:        "input",
 		state:        "idle",
+		selectedTool: -1,
 	}
 	m.vp = viewport.New(80, 20)
 	m.vp.MouseWheelEnabled = true
@@ -152,6 +164,10 @@ func (m *Model) gitInfoCmd() tea.Cmd {
 	}
 }
 
+func refreshIndexCmd(a *app.App) tea.Cmd {
+	return func() tea.Msg { return indexMsg{err: a.RefreshIndex()} }
+}
+
 // Update implements tea.Model.
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
@@ -168,6 +184,27 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case gitInfoMsg:
 		m.gitBranch = msg.branch
 		m.changed = msg.changed
+		return m, nil
+
+	case indexMsg:
+		if msg.err != nil {
+			m.statusMsg = "index refresh: " + msg.err.Error()
+		}
+		return m, nil
+
+	case reviewMsg:
+		if msg.err == nil || len(msg.report.Findings) > 0 {
+			rep := msg.report
+			m.items = append(m.items, chatItem{kind: "review", report: &rep, at: time.Now()})
+			m.reviewCount = len(rep.Findings)
+			m.reviewWorst = rep.Highest()
+			m.activityAdd(fmt.Sprintf("review: %d finding(s)", len(rep.Findings)))
+			m.renderItems()
+			m.vp.GotoBottom()
+		}
+		if msg.err != nil {
+			m.errored(msg.err.Error())
+		}
 		return m, nil
 
 	case approvalMsg:
@@ -187,8 +224,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.cancel = nil
 		if m.state != "failed" && m.state != "cancelled" {
 			m.state = "idle"
+		} else if plan := m.app.RecoveryPlan(); plan != nil && len(plan.Restorable) > 0 {
+			m.notice(fmt.Sprintf("failed task left %d recoverable file(s); run /recover", len(plan.Restorable)))
 		}
-		return m, m.gitInfoCmd()
+		return m, tea.Batch(m.gitInfoCmd(), refreshIndexCmd(m.app))
 
 	case spinner.TickMsg:
 		var cmd tea.Cmd
@@ -236,19 +275,11 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "ctrl+b":
 		m.toggleSidebar()
 		return m, nil
+	case "ctrl+g":
+		m.cycleTool()
+		return m, nil
 	case "ctrl+o":
-		anyCollapsed := false
-		for i := range m.items {
-			if m.items[i].kind == "tool" && !m.items[i].expanded {
-				anyCollapsed = true
-			}
-		}
-		for i := range m.items {
-			if m.items[i].kind == "tool" {
-				m.items[i].expanded = anyCollapsed
-			}
-		}
-		m.renderItems()
+		m.toggleTool()
 		return m, nil
 	case "esc":
 		m.statusMsg = ""
@@ -327,6 +358,72 @@ func (m *Model) handleApprovalKey(msg tea.KeyMsg) tea.Cmd {
 
 // markAwaiting moves the most recent tool card between running and awaiting
 // approval so the card reflects what is actually happening.
+// toolIndexes lists chat items that are tool cards.
+func (m *Model) toolIndexes() []int {
+	var out []int
+	for i := range m.items {
+		if m.items[i].kind == "tool" {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+// cycleTool selects the next tool card for diff navigation.
+func (m *Model) cycleTool() {
+	idxs := m.toolIndexes()
+	if len(idxs) == 0 {
+		m.selectedTool = -1
+		m.statusMsg = "no tool cards"
+		return
+	}
+	pos := -1
+	for i, idx := range idxs {
+		if idx == m.selectedTool {
+			pos = i
+			break
+		}
+	}
+	pos = (pos + 1) % len(idxs)
+	m.selectedTool = idxs[pos]
+	m.statusMsg = fmt.Sprintf("tool card %d/%d selected (ctrl+o toggles)", pos+1, len(idxs))
+}
+
+// toggleTool expands the selected card, or every card when none is selected.
+func (m *Model) toggleTool() {
+	if m.selectedTool >= 0 && m.selectedTool < len(m.items) && m.items[m.selectedTool].kind == "tool" {
+		m.items[m.selectedTool].expanded = !m.items[m.selectedTool].expanded
+		m.renderItems()
+		return
+	}
+	anyCollapsed := false
+	for i := range m.items {
+		if m.items[i].kind == "tool" && !m.items[i].expanded {
+			anyCollapsed = true
+		}
+	}
+	for i := range m.items {
+		if m.items[i].kind == "tool" {
+			m.items[i].expanded = anyCollapsed
+		}
+	}
+	m.renderItems()
+}
+
+// activityAdd records an entry for the sidebar timeline.
+func (m *Model) activityAdd(s string) {
+	if s == "" {
+		return
+	}
+	if n := len(m.activity); n > 0 && m.activity[n-1] == s {
+		return
+	}
+	m.activity = append(m.activity, s)
+	if len(m.activity) > 6 {
+		m.activity = m.activity[len(m.activity)-6:]
+	}
+}
+
 func (m *Model) markAwaiting(on bool) {
 	for i := len(m.items) - 1; i >= 0; i-- {
 		if m.items[i].kind != "tool" {
@@ -422,6 +519,14 @@ func (m *Model) submit() tea.Cmd {
 		return m.executeSlash(raw)
 	}
 	m.items = append(m.items, chatItem{kind: "user", text: raw, at: time.Now()})
+	return m.startRun(func(ctx context.Context, em func(agent.Event)) error {
+		return m.app.Send(ctx, raw, em)
+	})
+}
+
+// startRun launches a background run (single agent or team pipeline) and
+// streams its events into the UI.
+func (m *Model) startRun(run func(context.Context, func(agent.Event)) error) tea.Cmd {
 	m.assistantIdx = -1
 	m.streaming = true
 	m.lastError = false
@@ -433,10 +538,9 @@ func (m *Model) submit() tea.Cmd {
 	m.events = events
 	ctx, cancel := context.WithCancel(context.Background())
 	m.cancel = cancel
-	a := m.app
 	go func() {
 		defer close(events)
-		_ = a.Send(ctx, raw, func(ev agent.Event) { events <- ev })
+		_ = run(ctx, func(ev agent.Event) { events <- ev })
 	}()
 	return tea.Batch(waitForEvent(events), m.spinner.Tick)
 }
@@ -455,6 +559,7 @@ func (m *Model) handleAgentEvent(ev agent.Event) tea.Cmd {
 			c := *ev.Call
 			m.items = append(m.items, chatItem{kind: "tool", call: &c, state: "running", at: time.Now()})
 			m.assistantIdx = -1
+			m.activityAdd("→ " + c.Name)
 			m.renderItems()
 		}
 	case agent.EventToolEnd:
@@ -471,6 +576,14 @@ func (m *Model) handleAgentEvent(ev agent.Event) tea.Cmd {
 				m.items[i].state = outcomeState(o)
 				break
 			}
+			m.toolTime += o.Result.Duration
+			if o.Err == nil {
+				m.toolOK++
+				m.activityAdd(fmt.Sprintf("✓ %s %s", o.Call.Name, o.Result.Duration.Round(time.Millisecond)))
+			} else {
+				m.toolFail++
+				m.activityAdd(fmt.Sprintf("✗ %s", o.Call.Name))
+			}
 			m.renderItems()
 		}
 	case agent.EventUsage:
@@ -479,11 +592,15 @@ func (m *Model) handleAgentEvent(ev agent.Event) tea.Cmd {
 			m.usageOut += ev.Usage.OutputTokens
 		}
 	case agent.EventState:
-		m.state = string(ev.State)
+		if m.state != string(ev.State) {
+			m.state = string(ev.State)
+			m.activityAdd("· " + m.state)
+		}
 	case agent.EventNotice:
 		m.notice(ev.Text)
 	case agent.EventError:
 		m.lastError = true
+		m.activityAdd("! error")
 		if ev.Err != nil {
 			m.errored(ev.Err.Error())
 		}
@@ -491,6 +608,7 @@ func (m *Model) handleAgentEvent(ev agent.Event) tea.Cmd {
 		m.streaming = false
 		m.cancel = nil
 		m.state = string(ev.State)
+		m.activityAdd("done: " + m.state)
 		m.renderItems()
 	}
 	return waitForEvent(m.events)
@@ -611,6 +729,15 @@ func (m *Model) statusView() string {
 		state = m.spinner.View() + " " + state
 	}
 	left := m.styles.Accent.Render(" "+state+" ") + m.styles.Meta.Render("│ "+m.focus+" focus")
+	if m.selectedTool >= 0 {
+		pos := 0
+		for i, idx := range m.toolIndexes() {
+			if idx == m.selectedTool {
+				pos = i + 1
+			}
+		}
+		left += m.styles.Warn.Render(fmt.Sprintf(" │ tool %d/%d", pos, len(m.toolIndexes())))
+	}
 	ws := shortPath(m.app.WS.Root)
 	right := ""
 	if m.gitBranch != "" {
@@ -621,7 +748,7 @@ func (m *Model) statusView() string {
 		right += "  "
 	}
 	right += ws
-	hints := "  ctrl+p commands · tab focus · /help"
+	hints := "  ctrl+p commands · ctrl+o tools · tab focus · /help"
 	if m.width < 110 {
 		hints = ""
 	}
@@ -667,7 +794,8 @@ func (m *Model) sidebarView(width, height int) string {
 		m.styles.SideLabel.Render("TOKENS"),
 		m.val(fmt.Sprintf("in %d  out %d", m.usageIn, m.usageOut), width),
 		m.styles.SideLabel.Render("CONTEXT"),
-		m.val(fmt.Sprintf("%d/%d  %.0f%%", snap.ContextTokens, snap.ContextBudget, ctxPct), width),
+		m.val(fmt.Sprintf("%d/%d", snap.ContextTokens, snap.ContextBudget), width),
+		m.styles.Accent.Render(gauge(ctxPct, 10)),
 		"",
 		m.styles.SideLabel.Render("SPEED"),
 		m.val(fmt.Sprintf("ttft %s", snap.TTFT.Round(time.Millisecond)), width),
@@ -678,6 +806,12 @@ func (m *Model) sidebarView(width, height int) string {
 		"",
 		m.styles.SideLabel.Render("WORKSPACE"),
 		m.val(shortPath(m.app.WS.Root), width),
+		m.val(func() string {
+			if n, ok := m.app.IndexStats(); ok {
+				return fmt.Sprintf("%d files indexed", n)
+			}
+			return "index unavailable"
+		}(), width),
 		m.styles.SideLabel.Render("GIT"),
 		m.val(func() string {
 			if m.gitBranch == "" {
@@ -685,6 +819,25 @@ func (m *Model) sidebarView(width, height int) string {
 			}
 			return fmt.Sprintf("%s  %d modified", m.gitBranch, m.changed)
 		}(), width),
+		"",
+		m.styles.SideLabel.Render("TOOLS"),
+		m.val(fmt.Sprintf("%d ok · %d failed · %s", m.toolOK, m.toolFail, m.toolTime.Round(time.Millisecond)), width),
+	}
+	if m.reviewCount > 0 {
+		lines = append(lines,
+			m.styles.SideLabel.Render("REVIEW"),
+			m.val(fmt.Sprintf("%d finding(s) · worst %s", m.reviewCount, m.reviewWorst), width),
+		)
+	}
+	if len(m.activity) > 0 {
+		lines = append(lines, "", m.styles.SideLabel.Render("ACTIVITY"))
+		start := len(m.activity) - 4
+		if start < 0 {
+			start = 0
+		}
+		for _, act := range m.activity[start:] {
+			lines = append(lines, m.val(act, width))
+		}
 	}
 	if len(lines) > height {
 		lines = lines[:height]
@@ -757,12 +910,62 @@ func (m *Model) renderItem(i int) string {
 	case "error":
 		return m.styles.Error.Width(w).Render("✗ " + it.text)
 	case "tool":
-		return m.renderTool(it, w)
+		return m.renderTool(it, w, i == m.selectedTool)
+	case "review":
+		return m.renderReview(it, w)
 	}
 	return it.text
 }
 
-func (m *Model) renderTool(it chatItem, width int) string {
+func (m *Model) renderReview(it chatItem, width int) string {
+	if it.report == nil {
+		return it.text
+	}
+	rep := *it.report
+	style := m.styles.Muted
+	switch rep.Highest() {
+	case review.Critical, review.High:
+		style = m.styles.Error
+	case review.Medium:
+		style = m.styles.Warn
+	}
+	var lines []string
+	lines = append(lines, m.styles.Accent.Bold(true).Render("Review")+" "+
+		m.styles.Muted.Render(fmt.Sprintf("%d file(s), +%d -%d", rep.Files, rep.Added, rep.Removed)))
+	if len(rep.Findings) == 0 {
+		lines = append(lines, m.styles.ToolOK.Render("  no findings"))
+	}
+	for _, f := range rep.Findings {
+		sev := m.styles.Muted
+		switch f.Severity {
+		case review.Critical, review.High:
+			sev = m.styles.Error
+		case review.Medium:
+			sev = m.styles.Warn
+		case review.Low:
+			sev = m.styles.Accent
+		}
+		loc := f.File
+		if f.Line > 0 {
+			loc = fmt.Sprintf("%s:%d", f.File, f.Line)
+		}
+		lines = append(lines, sev.Render(fmt.Sprintf("[%s] %s", strings.ToUpper(f.Severity.String()), f.Title))+
+			m.styles.Muted.Render("  "+loc))
+		if f.Detail != "" {
+			lines = append(lines, m.styles.Muted.Width(width-4).Render("  "+f.Detail))
+		}
+		if f.Evidence != "" {
+			lines = append(lines, m.styles.Muted.Width(width-4).Render("  > "+truncate(f.Evidence, 160)))
+		}
+	}
+	if rep.Rejected > 0 {
+		lines = append(lines, m.styles.Muted.Render(fmt.Sprintf("  %d model finding(s) rejected as unverifiable", rep.Rejected)))
+	}
+	return style.Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color(m.theme.Border)).
+		Padding(0, 1).Width(width - 4).Render(strings.Join(lines, "\n"))
+}
+
+func (m *Model) renderTool(it chatItem, width int, selected bool) string {
 	name := "tool"
 	if it.call != nil {
 		name = it.call.Name
@@ -813,7 +1016,11 @@ func (m *Model) renderTool(it chatItem, width int) string {
 		}
 	}
 	content := strings.Join(body, "\n")
-	return m.styles.ToolCard.Width(width - 4).Render(content)
+	card := m.styles.ToolCard.Width(width - 4)
+	if selected {
+		card = card.BorderForeground(lipgloss.Color(m.theme.Accent))
+	}
+	return card.Render(content)
 }
 
 func boolToInt(b bool, yes, no int) int {
@@ -893,6 +1100,20 @@ func limitLines(s string, n int) string {
 		return s
 	}
 	return strings.Join(lines[:n], "\n") + fmt.Sprintf("\n… %d more lines", len(lines)-n)
+}
+
+func gauge(pct float64, width int) string {
+	if pct < 0 {
+		pct = 0
+	}
+	if pct > 100 {
+		pct = 100
+	}
+	filled := int(pct/100*float64(width) + 0.5)
+	if filled > width {
+		filled = width
+	}
+	return strings.Repeat("█", filled) + strings.Repeat("░", width-filled) + fmt.Sprintf(" %.0f%%", pct)
 }
 
 func truncate(s string, n int) string {

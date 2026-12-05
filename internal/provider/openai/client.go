@@ -38,18 +38,16 @@ func (e *APIError) Error() string {
 
 // Options configures the shared OpenAI-compatible client.
 type Options struct {
-	Name           string
-	BaseURL        string
-	APIKey         string
-	KeyEnv         string
-	Model          string
-	RequireKey     bool
-	HTTP           *http.Client
-	MaxRetries     int
-	ExtraHeaders   map[string]string
-	OnRetry        func()
-	StreamOptions  bool
-	ToolsSupported bool
+	Name         string
+	BaseURL      string
+	APIKey       string
+	KeyEnv       string
+	Model        string
+	RequireKey   bool
+	HTTP         *http.Client
+	MaxRetries   int
+	ExtraHeaders map[string]string
+	OnRetry      func()
 }
 
 // Client performs chat completions against an OpenAI-compatible endpoint.
@@ -100,14 +98,6 @@ func New(opt Options) (*Client, error) {
 	if len(opt.APIKey) >= 8 {
 		secrets = append(secrets, opt.APIKey)
 	}
-	tools := opt.ToolsSupported
-	if !opt.ToolsSupported && opt.Name != "" {
-		// Default to capable and downgrade if the endpoint rejects tools.
-		tools = true
-	}
-	if opt.Name == "" {
-		tools = true
-	}
 	return &Client{
 		name:          name,
 		baseURL:       strings.TrimRight(opt.BaseURL, "/"),
@@ -120,10 +110,10 @@ func New(opt Options) (*Client, error) {
 		onRetry:       opt.OnRetry,
 		secrets:       secrets,
 		model:         opt.Model,
-		streamOptions: opt.StreamOptions || true,
+		streamOptions: true,
 		caps: provider.Capabilities{
 			Streaming: true,
-			Tools:     tools,
+			Tools:     true,
 		},
 	}, nil
 }

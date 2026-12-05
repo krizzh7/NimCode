@@ -17,9 +17,12 @@ import (
 	"github.com/nimcode/nimcode/internal/conv"
 	"github.com/nimcode/nimcode/internal/gitx"
 	"github.com/nimcode/nimcode/internal/metrics"
+	"github.com/nimcode/nimcode/internal/orchestra"
 	"github.com/nimcode/nimcode/internal/permissions"
 	"github.com/nimcode/nimcode/internal/provider"
 	"github.com/nimcode/nimcode/internal/provider/openai"
+	"github.com/nimcode/nimcode/internal/recovery"
+	"github.com/nimcode/nimcode/internal/review"
 	"github.com/nimcode/nimcode/internal/sandbox"
 	"github.com/nimcode/nimcode/internal/sessions"
 	"github.com/nimcode/nimcode/internal/tools"
@@ -42,8 +45,14 @@ type App struct {
 	Git      *gitx.Repo
 	Session  *sessions.Session
 	Approver permissions.Approver
+	Recovery *recovery.Engine
+	Team     *orchestra.Orchestrator
 
 	mu         sync.Mutex
+	idxMu      sync.RWMutex
+	recoveryMu sync.Mutex
+	lastTask   *recovery.Task
+	lastPlan   *recovery.Plan
 	saved      int
 	lastInput  int
 	lastOutput int
@@ -60,7 +69,7 @@ func New(ctx context.Context, cfg *config.Config, approver permissions.Approver)
 	a := &App{Cfg: cfg, WS: ws, Approver: approver, Metrics: metrics.New()}
 	a.Metrics.SetBudget(cfg.ContextBudget)
 
-	idx, ierr := ctxpkg.Build(ws.Root, cfg.Exclude)
+	idx, ierr := ctxpkg.BuildCached(ws.Root, cfg.Exclude, ctxpkg.CachePath(cfg.DataDir(), ws.Root))
 	if ierr != nil {
 		a.IndexErr = ierr
 	} else {
@@ -114,6 +123,8 @@ func New(ctx context.Context, cfg *config.Config, approver permissions.Approver)
 	a.Agent.MaxSteps = cfg.MaxSteps
 	a.Agent.Context = a.Context
 	a.Agent.Metrics = a.Metrics
+	a.Recovery = recovery.New(ws, cfg.DataDir(), a.Git, cfg.Exclude)
+	a.Team = orchestra.New(&orchestra.AgentRunner{Agent: a.Agent})
 
 	store, err := sessions.Open(cfg.DBPath())
 	if err != nil {
@@ -157,6 +168,8 @@ func BuildProvider(cfg *config.Config, onRetry func()) (provider.Provider, error
 }
 
 // Send runs one prompt through the agent and persists the new messages.
+// In agent mode a task checkpoint is taken first, so a failed task can be
+// inspected and recovered with RecoverLast.
 func (a *App) Send(ctx context.Context, prompt string, em func(agent.Event)) error {
 	if a.Session != nil && a.Session.Title == "" {
 		title := strings.TrimSpace(strings.Join(strings.Fields(prompt), " "))
@@ -166,9 +179,158 @@ func (a *App) Send(ctx context.Context, prompt string, em func(agent.Event)) err
 		a.Session.Title = title
 		_ = a.Store.Update(ctx, a.Session)
 	}
-	err := a.Agent.Run(ctx, prompt, em)
+	var task *recovery.Task
+	if a.Recovery != nil && a.Agent.GetMode() == agent.ModeAgent {
+		task, _ = a.Recovery.Begin(ctx) // best effort: a task without a checkpoint still runs
+	}
+	wrapped := em
+	if task != nil {
+		wrapped = func(ev agent.Event) {
+			if ev.Kind == agent.EventToolEnd && ev.Outcome != nil {
+				task.RecordAgentPaths(ev.Outcome.Result.Paths)
+			}
+			if em != nil {
+				em(ev)
+			}
+		}
+	}
+	err := a.Agent.Run(ctx, prompt, wrapped)
+	if task != nil {
+		if err != nil {
+			plan, perr := task.Finish(false)
+			a.recoveryMu.Lock()
+			if perr == nil && plan != nil && (len(plan.Restorable)+len(plan.Conflicts)+len(plan.Unattributed)) > 0 {
+				a.lastTask = task
+				a.lastPlan = plan
+			} else {
+				_ = task.Discard()
+				a.lastTask = nil
+				a.lastPlan = nil
+			}
+			a.recoveryMu.Unlock()
+		} else {
+			_, _ = task.Finish(true)
+		}
+	}
 	a.persist(ctx)
 	return err
+}
+
+// RunTeam executes the specialist pipeline, forwarding agent events. Stage
+// boundaries and conflicts are delivered as notices so any consumer of agent
+// events can display them.
+func (a *App) RunTeam(ctx context.Context, task string, em func(agent.Event)) error {
+	if a.Team == nil {
+		return fmt.Errorf("team orchestration is not configured")
+	}
+	emit := func(ev agent.Event) {
+		if em != nil {
+			em(ev)
+		}
+	}
+	rep, err := a.Team.Run(ctx, task, func(ev orchestra.Event) {
+		switch ev.Kind {
+		case orchestra.EventStageStart:
+			emit(agent.Event{Kind: agent.EventNotice, Text: fmt.Sprintf("◆ %s (%d/%d)", ev.Stage, ev.Index, ev.Total)})
+		case orchestra.EventAgent:
+			if ev.Agent != nil {
+				emit(*ev.Agent)
+			}
+		case orchestra.EventStageEnd:
+			d := time.Duration(0)
+			if ev.Result != nil {
+				d = ev.Result.Duration
+			}
+			emit(agent.Event{Kind: agent.EventNotice, Text: fmt.Sprintf("✓ %s %s", ev.Stage, d.Round(time.Millisecond))})
+		case orchestra.EventError:
+			if ev.Err != nil {
+				emit(agent.Event{Kind: agent.EventError, Err: ev.Err})
+			}
+		}
+	})
+	if len(rep.Conflicts) > 0 {
+		var parts []string
+		for _, c := range rep.Conflicts {
+			parts = append(parts, fmt.Sprintf("%s (%s)", c.File, strings.Join(c.Stages, ", ")))
+		}
+		emit(agent.Event{Kind: agent.EventNotice, Text: "coordination: overlapping files: " + strings.Join(parts, "; ")})
+	}
+	// Keep a resumable summary in the session.
+	var summary strings.Builder
+	summary.WriteString("[team run] " + task)
+	for _, o := range rep.Outputs {
+		text := strings.TrimSpace(o.Text)
+		if len(text) > 1500 {
+			text = text[:1500] + "…"
+		}
+		fmt.Fprintf(&summary, "\n\n## %s\n%s", o.Role, text)
+	}
+	a.Agent.AppendHistory([]conv.Message{{Role: conv.RoleAssistant, Content: summary.String()}})
+	a.persist(ctx)
+	state := agent.StateDone
+	if err != nil {
+		state = agent.StateFailed
+	}
+	emit(agent.Event{Kind: agent.EventDone, State: state, Err: err})
+	return err
+}
+
+// RecoveryPlan returns the plan for the most recent failed task, if any.
+// When the in-memory task is gone it falls back to the newest checkpoint on
+// disk, so recovery survives a restart.
+func (a *App) RecoveryPlan() *recovery.Plan {
+	a.recoveryMu.Lock()
+	defer a.recoveryMu.Unlock()
+	if a.lastPlan != nil {
+		p := *a.lastPlan
+		return &p
+	}
+	if a.Recovery == nil {
+		return nil
+	}
+	ids, err := a.Recovery.List()
+	if err != nil || len(ids) == 0 {
+		return nil
+	}
+	task, err := a.Recovery.Load(ids[0])
+	if err != nil {
+		return nil
+	}
+	plan, err := task.Plan()
+	if err != nil {
+		return nil
+	}
+	a.lastTask = task
+	a.lastPlan = &plan
+	return &plan
+}
+
+// RecoverLast restores the files attributable to the last failed task that
+// have not been changed since. Conflicts are returned and left untouched.
+func (a *App) RecoverLast(ctx context.Context) (recovered, conflicts []string, err error) {
+	a.recoveryMu.Lock()
+	task := a.lastTask
+	a.recoveryMu.Unlock()
+	if task == nil {
+		if a.RecoveryPlan() == nil {
+			return nil, nil, fmt.Errorf("no failed task to recover")
+		}
+		a.recoveryMu.Lock()
+		task = a.lastTask
+		a.recoveryMu.Unlock()
+	}
+	recovered, conflicts, err = task.Recover(ctx)
+	a.recoveryMu.Lock()
+	if err == nil && len(conflicts) == 0 {
+		a.lastTask = nil
+		a.lastPlan = nil
+	} else if err == nil {
+		if plan, perr := task.Plan(); perr == nil {
+			a.lastPlan = &plan
+		}
+	}
+	a.recoveryMu.Unlock()
+	return recovered, conflicts, err
 }
 
 // persist appends messages that have not been written yet and records usage.
@@ -275,35 +437,72 @@ func (a *App) SwitchProvider(name string) error {
 
 // MapText renders the indexed workspace tree.
 func (a *App) MapText() string {
-	if a.Index == nil {
-		if a.IndexErr != nil {
-			return "workspace index unavailable: " + a.IndexErr.Error()
+	a.idxMu.RLock()
+	idx, idxErr := a.Index, a.IndexErr
+	a.idxMu.RUnlock()
+	if idx == nil {
+		if idxErr != nil {
+			return "workspace index unavailable: " + idxErr.Error()
 		}
 		return "workspace index unavailable"
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "workspace: %s\nfiles: %d  indexed bytes: %d  index time: %s\n",
-		a.Index.Root, len(a.Index.Files), a.Index.TotalBytes, a.Index.Duration.Round(time.Millisecond))
-	if len(a.Index.BuildSystems) > 0 {
-		fmt.Fprintf(&b, "build: %s\n", strings.Join(a.Index.BuildSystems, ", "))
+		idx.Root, len(idx.Files), idx.TotalBytes, idx.Duration.Round(time.Millisecond))
+	if len(idx.BuildSystems) > 0 {
+		fmt.Fprintf(&b, "build: %s\n", strings.Join(idx.BuildSystems, ", "))
 	}
-	if len(a.Index.TestFrameworks) > 0 {
-		fmt.Fprintf(&b, "tests: %s\n", strings.Join(a.Index.TestFrameworks, ", "))
+	if len(idx.TestFrameworks) > 0 {
+		fmt.Fprintf(&b, "tests: %s\n", strings.Join(idx.TestFrameworks, ", "))
 	}
 	b.WriteString("\n")
-	b.WriteString(a.Index.Map(400))
+	b.WriteString(idx.Map(400))
 	return b.String()
+}
+
+// IndexStats reports the number of indexed files, for the UI.
+func (a *App) IndexStats() (files int, ok bool) {
+	a.idxMu.RLock()
+	defer a.idxMu.RUnlock()
+	if a.Index == nil {
+		return 0, false
+	}
+	return len(a.Index.Files), true
+}
+
+// RefreshIndex re-indexes the workspace incrementally (unchanged files come
+// from the on-disk cache). It is called after a task that may have changed
+// files.
+func (a *App) RefreshIndex() error {
+	a.idxMu.Lock()
+	defer a.idxMu.Unlock()
+	if a.WS == nil {
+		return fmt.Errorf("workspace is not configured")
+	}
+	idx, err := ctxpkg.BuildCached(a.WS.Root, a.Cfg.Exclude, ctxpkg.CachePath(a.Cfg.DataDir(), a.WS.Root))
+	if err != nil {
+		return err
+	}
+	a.Index = idx
+	a.IndexErr = nil
+	a.Context = ctxpkg.NewManager(idx, a.Cfg.ContextBudget)
+	a.Agent.Context = a.Context
+	a.Metrics.SetIndexDuration(idx.Duration)
+	return nil
 }
 
 // ContextPreview shows the files the context manager would pack for a task.
 func (a *App) ContextPreview(task string) string {
-	if a.Context == nil {
+	a.idxMu.RLock()
+	mgr := a.Context
+	a.idxMu.RUnlock()
+	if mgr == nil {
 		return "context manager unavailable"
 	}
 	if strings.TrimSpace(task) == "" {
 		task = "project overview"
 	}
-	snips, used := a.Context.Pack(task, nil)
+	snips, used := mgr.Pack(task, nil)
 	if len(snips) == 0 {
 		return "no relevant files found for: " + task
 	}
@@ -393,6 +592,57 @@ func (a *App) GitDiff(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("not a git repository")
 	}
 	return a.Git.Diff(ctx, false)
+}
+
+// Review analyzes the current uncommitted changes. Deterministic rules always
+// run; when useModel is set and reviewer_model is configured, a model review
+// pass adds findings that are validated against the real files.
+func (a *App) Review(ctx context.Context, useModel bool) (review.Report, error) {
+	if a.Git == nil {
+		return review.Report{}, fmt.Errorf("not a git repository")
+	}
+	patch, err := a.Git.Diff(ctx, false)
+	if err != nil {
+		return review.Report{}, err
+	}
+	if strings.TrimSpace(patch) == "" {
+		return review.Report{}, fmt.Errorf("no changes to review")
+	}
+	rep := review.AnalyzeDiff(patch)
+	if !useModel || strings.TrimSpace(a.Cfg.ReviewerModel) == "" {
+		return rep, nil
+	}
+	contents := map[string]string{}
+	files, _ := a.Git.ChangedFiles(ctx)
+	for _, rel := range files {
+		abs, err := a.WS.Resolve(rel)
+		if err != nil {
+			continue
+		}
+		data, err := os.ReadFile(abs)
+		if err != nil || len(data) > 1<<20 || bytesIndexByte(data, 0) >= 0 {
+			continue
+		}
+		contents[filepath.ToSlash(rel)] = string(data)
+	}
+	prev := a.Provider.Model()
+	a.Provider.SetModel(a.Cfg.ReviewerModel)
+	defer a.Provider.SetModel(prev)
+	lr := &review.LLMReviewer{Provider: a.Provider}
+	findings, rejected, rerr := lr.Review(ctx, patch, contents)
+	if rerr != nil {
+		return rep, fmt.Errorf("model review: %w", rerr)
+	}
+	return review.Combine(rep, findings, rejected), nil
+}
+
+func bytesIndexByte(b []byte, c byte) int {
+	for i, x := range b {
+		if x == c {
+			return i
+		}
+	}
+	return -1
 }
 
 // GitLog returns recent commits.

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -12,6 +14,7 @@ import (
 	"github.com/nimcode/nimcode/internal/agent"
 	"github.com/nimcode/nimcode/internal/config"
 	"github.com/nimcode/nimcode/internal/conv"
+	"github.com/nimcode/nimcode/internal/orchestra"
 	"github.com/nimcode/nimcode/internal/permissions"
 )
 
@@ -164,5 +167,136 @@ func TestExportWritesFile(t *testing.T) {
 	}
 	if filepath.Dir(p) == cfg.Workspace {
 		t.Fatal("export leaked into the workspace")
+	}
+}
+
+type stubTeamRunner struct{}
+
+func (stubTeamRunner) RunStage(_ context.Context, req orchestra.StageRequest, emit func(agent.Event)) (orchestra.StageResult, error) {
+	if emit != nil {
+		emit(agent.Event{Kind: agent.EventText, Text: "stage output"})
+	}
+	text := "Stage output with enough detail to satisfy the architect completion criterion: inspect the files, implement the change, add tests, and verify."
+	return orchestra.StageResult{Text: text, Files: []string{string(req.Stage.Role) + ".go"}}, nil
+}
+
+func TestTeamRunPersistsSummary(t *testing.T) {
+	cfg := testConfig(t, "http://127.0.0.1:1")
+	a, err := New(context.Background(), cfg, permissions.PolicyApprover{Auto: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	a.Team = orchestra.New(stubTeamRunner{})
+	var done bool
+	err = a.RunTeam(context.Background(), "add a feature", func(ev agent.Event) {
+		if ev.Kind == agent.EventDone {
+			done = true
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !done {
+		t.Fatal("no done event")
+	}
+	msgs, err := a.Store.Messages(context.Background(), a.Session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, msg := range msgs {
+		if strings.Contains(msg.Content, "[team run]") && strings.Contains(msg.Content, "## architect") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("team summary not persisted: %+v", msgs)
+	}
+}
+
+func TestReviewIntegration(t *testing.T) {
+	dir := t.TempDir()
+	git := func(args ...string) {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	git("init", "-q")
+	git("config", "user.email", "t@example.com")
+	git("config", "user.name", "T")
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "-A")
+	git("commit", "-qm", "init")
+	changed := "package main\n\nimport \"crypto/tls\"\n\nvar c = &tls.Config{InsecureSkipVerify: true}\n"
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(changed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := testConfig(t, "http://127.0.0.1:1")
+	cfg.Workspace = dir
+	a, err := New(context.Background(), cfg, permissions.PolicyApprover{Auto: false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	rep, err := a.Review(context.Background(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, f := range rep.Findings {
+		if f.Rule == "insecure-tls" && f.File == "main.go" && f.Line == 5 {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("insecure-tls not found: %+v", rep.Findings)
+	}
+}
+
+func TestRecoveryAfterFailedTask(t *testing.T) {
+	var calls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if calls == 1 {
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"write_file","arguments":"{\"path\":\"made.txt\",\"content\":\"agent\"}"}}]}}]}`+"\n\n")
+			fmt.Fprint(w, `data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}`+"\n\n")
+			fmt.Fprint(w, "data: [DONE]\n\n")
+			return
+		}
+		w.WriteHeader(http.StatusBadRequest)
+		fmt.Fprint(w, `{"error":{"message":"stop here"}}`)
+	}))
+	defer srv.Close()
+	cfg := testConfig(t, srv.URL)
+	a, err := New(context.Background(), cfg, permissions.PolicyApprover{Auto: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	if err := a.Send(context.Background(), "make a file then fail", nil); err == nil {
+		t.Fatal("expected the send to fail")
+	}
+	plan := a.RecoveryPlan()
+	if plan == nil {
+		t.Fatal("no recovery plan")
+	}
+	if len(plan.Restorable) != 1 || plan.Restorable[0] != "made.txt" {
+		t.Fatalf("plan: %+v", plan)
+	}
+	recovered, conflicts, err := a.RecoverLast(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recovered) != 1 || len(conflicts) != 0 {
+		t.Fatalf("recovered=%v conflicts=%v", recovered, conflicts)
+	}
+	if _, err := os.Stat(filepath.Join(cfg.Workspace, "made.txt")); !os.IsNotExist(err) {
+		t.Fatal("file was not removed")
 	}
 }

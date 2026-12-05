@@ -82,6 +82,8 @@ var Specs = []Spec{
 	{Name: "git", Usage: "/git [status|log|branch|branches|stage|unstage|switch|create]", Help: "Git status, log, branches, staging, or branch switching"},
 	{Name: "commit", Usage: "/commit <message>", Help: "stage all changes and commit"},
 	{Name: "checkpoint", Usage: "/checkpoint [list|restore <id>]", Help: "create or restore a Git checkpoint"},
+	{Name: "recover", Usage: "/recover", Help: "inspect and restore files from a failed task"},
+	{Name: "team", Usage: "/team <task>", Help: "run the specialist agent pipeline (plan, implement, review, verify, audit)"},
 	{Name: "resume", Usage: "/resume [id|last|search <text>|delete <id>]", Help: "list, search, resume, or delete sessions"},
 	{Name: "export", Usage: "/export [md|json]", Help: "export the current session"},
 	{Name: "stats", Usage: "/stats", Help: "show session metrics"},

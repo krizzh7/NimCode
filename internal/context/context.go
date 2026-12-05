@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
@@ -147,27 +148,42 @@ func build(root string, exclude []string, cache *indexCache) (*Index, error) {
 		}
 		lang := Language(name)
 		manifest := isManifest(name)
-		data, rerr := os.ReadFile(p)
-		if rerr != nil || isBinary(data) {
-			idx.Skipped++
-			return nil
+		var f File
+		reused := false
+		if cache != nil {
+			if cf, ok := cache.byRel[rel]; ok && cf.Size == info.Size() && cf.ModTime == info.ModTime().UnixNano() {
+				f = File{
+					Rel: rel, Abs: p, Size: info.Size(), ModTime: info.ModTime(),
+					Lang: cf.Lang, Lines: cf.Lines, Symbols: cf.Symbols, Imports: cf.Imports,
+					Hash: cf.Hash, IsTest: cf.IsTest, IsManifest: cf.IsManifest,
+				}
+				idx.Reused++
+				reused = true
+			}
 		}
-		text := string(data)
-		if len(text) > maxContent {
-			text = text[:maxContent]
-		}
-		f := File{
-			Rel:        rel,
-			Abs:        p,
-			Size:       info.Size(),
-			ModTime:    info.ModTime(),
-			Lang:       lang,
-			Lines:      strings.Count(text, "\n") + 1,
-			Symbols:    extractSymbols(lang, text),
-			Imports:    extractImports(lang, text),
-			Hash:       hash(text),
-			IsTest:     isTestFile(rel),
-			IsManifest: manifest,
+		if !reused {
+			data, rerr := os.ReadFile(p)
+			if rerr != nil || isBinary(data) {
+				idx.Skipped++
+				return nil
+			}
+			text := string(data)
+			if len(text) > maxContent {
+				text = text[:maxContent]
+			}
+			f = File{
+				Rel:        rel,
+				Abs:        p,
+				Size:       info.Size(),
+				ModTime:    info.ModTime(),
+				Lang:       lang,
+				Lines:      strings.Count(text, "\n") + 1,
+				Symbols:    extractSymbols(lang, text),
+				Imports:    extractImports(lang, text),
+				Hash:       hash(text),
+				IsTest:     isTestFile(rel),
+				IsManifest: manifest,
+			}
 		}
 		idx.byRel[rel] = len(idx.Files)
 		idx.Files = append(idx.Files, f)
@@ -208,6 +224,7 @@ func build(root string, exclude []string, cache *indexCache) (*Index, error) {
 	}
 	sort.Strings(idx.BuildSystems)
 	sort.Strings(idx.TestFrameworks)
+	idx.buildRefs()
 	idx.Duration = time.Since(start)
 	return idx, nil
 }
@@ -374,6 +391,18 @@ func (m *Manager) Pack(task string, pinned []string) ([]Snippet, int) {
 		p = filepath.ToSlash(p)
 		if _, ok := scores[p]; ok {
 			scores[p] += 1000
+		}
+	}
+	// Files that reference a symbol named in the task are likely related.
+	boost := map[string]bool{}
+	for _, term := range terms {
+		for _, rel := range m.Index.References(term) {
+			boost[rel] = true
+		}
+	}
+	for rel := range boost {
+		if _, ok := scores[rel]; ok {
+			scores[rel] += 2
 		}
 	}
 	for rel := range scores {
@@ -691,6 +720,171 @@ func dedupe(in []string, max int) []string {
 		out = append(out, s)
 		if len(out) >= max {
 			break
+		}
+	}
+	return out
+}
+
+// --- persistent index cache ---
+
+const cacheVersion = 1
+
+type cachedFile struct {
+	Rel        string   `json:"rel"`
+	Size       int64    `json:"size"`
+	ModTime    int64    `json:"mod_time"`
+	Lang       string   `json:"lang"`
+	Lines      int      `json:"lines"`
+	Symbols    []string `json:"symbols,omitempty"`
+	Imports    []string `json:"imports,omitempty"`
+	Hash       string   `json:"hash"`
+	IsTest     bool     `json:"is_test,omitempty"`
+	IsManifest bool     `json:"is_manifest,omitempty"`
+}
+
+type indexCache struct {
+	Version int          `json:"version"`
+	Root    string       `json:"root"`
+	Files   []cachedFile `json:"files"`
+	byRel   map[string]cachedFile
+}
+
+// CachePath is a stable per-workspace index cache location under dataDir.
+func CachePath(dataDir, root string) string {
+	sum := sha256.Sum256([]byte(filepath.Clean(root)))
+	return filepath.Join(dataDir, "cache", "index-"+hex.EncodeToString(sum[:6])+".json")
+}
+
+func loadCache(path, root string) *indexCache {
+	if path == "" {
+		return nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var c indexCache
+	if err := json.Unmarshal(data, &c); err != nil || c.Version != cacheVersion || c.Root != root {
+		return nil
+	}
+	c.byRel = make(map[string]cachedFile, len(c.Files))
+	for _, f := range c.Files {
+		c.byRel[f.Rel] = f
+	}
+	return &c
+}
+
+func saveCache(path string, idx *Index) error {
+	c := indexCache{Version: cacheVersion, Root: idx.Root}
+	for _, f := range idx.Files {
+		c.Files = append(c.Files, cachedFile{
+			Rel: f.Rel, Size: f.Size, ModTime: f.ModTime.UnixNano(), Lang: f.Lang,
+			Lines: f.Lines, Symbols: f.Symbols, Imports: f.Imports, Hash: f.Hash,
+			IsTest: f.IsTest, IsManifest: f.IsManifest,
+		})
+	}
+	data, err := json.Marshal(&c)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".index-*")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	defer os.Remove(name)
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(name, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(name, path)
+}
+
+// --- cross-file references ---
+
+func appendUnique(list []string, v string) []string {
+	for _, x := range list {
+		if x == v {
+			return list
+		}
+	}
+	return append(list, v)
+}
+
+// buildRefs constructs symbol and import reverse indexes from file metadata.
+func (i *Index) buildRefs() {
+	i.symbols = map[string][]string{}
+	i.imported = map[string][]string{}
+	for _, f := range i.Files {
+		for _, s := range f.Symbols {
+			k := strings.ToLower(s)
+			i.symbols[k] = appendUnique(i.symbols[k], f.Rel)
+		}
+		for _, imp := range f.Imports {
+			i.imported[imp] = appendUnique(i.imported[imp], f.Rel)
+		}
+	}
+}
+
+// References returns the files that declare a symbol (case-insensitive).
+func (i *Index) References(symbol string) []string {
+	if i == nil || i.symbols == nil {
+		return nil
+	}
+	return append([]string(nil), i.symbols[strings.ToLower(strings.TrimSpace(symbol))]...)
+}
+
+// Importers returns the files importing a module path exactly.
+func (i *Index) Importers(module string) []string {
+	if i == nil || i.imported == nil {
+		return nil
+	}
+	return append([]string(nil), i.imported[module]...)
+}
+
+// ImportsOf returns the imports recorded for a file.
+func (i *Index) ImportsOf(rel string) []string {
+	f, ok := i.Find(rel)
+	if !ok {
+		return nil
+	}
+	return append([]string(nil), f.Imports...)
+}
+
+// Dependents returns files whose imports refer to rel by path, package
+// directory, or base name.
+func (i *Index) Dependents(rel string) []string {
+	if i == nil {
+		return nil
+	}
+	ext := path.Ext(rel)
+	base := strings.TrimSuffix(path.Base(rel), ext)
+	dir := path.Dir(rel)
+	targets := []string{rel, strings.TrimSuffix(rel, ext), base}
+	if dir != "." {
+		targets = append(targets, dir, path.Base(dir))
+	}
+	var out []string
+	for _, f := range i.Files {
+		if f.Rel == rel {
+			continue
+		}
+		for _, imp := range f.Imports {
+			for _, target := range targets {
+				if target != "" && target != "." && strings.HasSuffix(imp, target) {
+					out = appendUnique(out, f.Rel)
+				}
+			}
 		}
 	}
 	return out

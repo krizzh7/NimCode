@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/spf13/viper"
+	"go.yaml.in/yaml/v3"
 )
 
 // Preset is a built-in provider endpoint.
@@ -93,6 +94,7 @@ type Config struct {
 	Exclude        []string         `mapstructure:"exclude"`
 	LogLevel       string           `mapstructure:"log_level"`
 	Models         []string         `mapstructure:"models"`
+	ReviewerModel  string           `mapstructure:"reviewer_model"`
 	Docker         DockerConfig     `mapstructure:"docker"`
 	Permissions    PermissionConfig `mapstructure:"permissions"`
 	Session        SessionConfig    `mapstructure:"session"`
@@ -137,7 +139,7 @@ func Load(path string, over Overrides) (*Config, error) {
 		if err := v.ReadInConfig(); err != nil {
 			return nil, fmt.Errorf("read config %s: %w", path, err)
 		}
-		if err := rejectSecretKeys(v); err != nil {
+		if err := rejectSecretKeysInFile(path); err != nil {
 			return nil, err
 		}
 	} else if err != nil && !os.IsNotExist(err) {
@@ -175,6 +177,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("context_budget", 12000)
 	v.SetDefault("exclude", []string{".git", "node_modules", "vendor", "dist", ".nimcode"})
 	v.SetDefault("log_level", "info")
+	v.SetDefault("reviewer_model", "")
 	v.SetDefault("docker.enabled", false)
 	v.SetDefault("docker.image", "debian:bookworm-slim")
 	v.SetDefault("docker.network", false)
@@ -187,13 +190,53 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("workspace_options.allow_cross_device", false)
 }
 
-func rejectSecretKeys(v *viper.Viper) error {
-	for _, key := range []string{"api_key", "apikey", "apiKey", "token", "password", "secret"} {
-		if v.InConfig(key) {
-			return fmt.Errorf("config must not contain %q; set the environment variable named by api_key_env", key)
+// rejectSecretKeysInFile walks the raw YAML tree and rejects any key that
+// would store a credential. Nested keys are checked, not just top-level ones.
+// The *_env indirection (api_key_env) is allowed because it names a variable.
+func rejectSecretKeysInFile(path string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read config: %w", err)
+	}
+	var root any
+	if err := yaml.Unmarshal(data, &root); err != nil {
+		return fmt.Errorf("parse config %s: %w", path, err)
+	}
+	return walkSecretKeys(root, "")
+}
+
+func walkSecretKeys(v any, prefix string) error {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, val := range x {
+			if isSecretKeyName(k) {
+				return fmt.Errorf("config must not contain %q; set the environment variable named by api_key_env", prefix+k)
+			}
+			if err := walkSecretKeys(val, prefix+k+"."); err != nil {
+				return err
+			}
+		}
+	case []any:
+		for _, item := range x {
+			if err := walkSecretKeys(item, prefix); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
+}
+
+func isSecretKeyName(k string) bool {
+	n := strings.ToLower(strings.TrimSpace(k))
+	n = strings.NewReplacer("_", "", "-", "", ".", "").Replace(n)
+	if strings.HasSuffix(n, "env") {
+		return false
+	}
+	switch n {
+	case "apikey", "token", "accesstoken", "password", "secret", "clientsecret", "apisecret", "privatekey", "credentials":
+		return true
+	}
+	return strings.HasSuffix(n, "password") || strings.HasSuffix(n, "secret") || strings.HasSuffix(n, "apikey")
 }
 
 func (c *Config) applyPreset() {
@@ -227,6 +270,7 @@ func applyEnv(c *Config) {
 	set("NIMCODE_SHELL_TIMEOUT", &c.ShellTimeout)
 	set("NIMCODE_REQUEST_TIMEOUT", &c.RequestTimeout)
 	set("NIMCODE_LOG_LEVEL", &c.LogLevel)
+	set("NIMCODE_REVIEWER_MODEL", &c.ReviewerModel)
 	set("NIMCODE_DATA_DIR", &c.Session.DataDir)
 	if v := os.Getenv("NIMCODE_AUTO_APPROVE"); v != "" {
 		c.AutoApprove = truthy(v)
@@ -286,6 +330,7 @@ func (c *Config) normalize() {
 	c.APIKeyEnv = strings.TrimSpace(c.APIKeyEnv)
 	c.Theme = normalizeTheme(c.Theme)
 	c.LogLevel = strings.ToLower(strings.TrimSpace(c.LogLevel))
+	c.ReviewerModel = strings.TrimSpace(c.ReviewerModel)
 	c.Workspace = Expand(strings.TrimSpace(c.Workspace))
 	c.Session.DataDir = Expand(strings.TrimSpace(c.Session.DataDir))
 	c.Docker.Image = strings.TrimSpace(c.Docker.Image)
@@ -555,6 +600,7 @@ request_timeout: 5m
 max_steps: 20
 context_budget: 12000
 log_level: info
+reviewer_model: ""
 exclude:
   - .git
   - node_modules

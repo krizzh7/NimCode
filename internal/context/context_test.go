@@ -167,3 +167,120 @@ func TestIgnoreNegationWithinDir(t *testing.T) {
 		t.Fatal("important.tmp should be kept")
 	}
 }
+
+func TestBuildCachedReusesUnchangedFiles(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "a.go", "package a\n\nfunc A() {}\n")
+	write(t, root, "b.go", "package a\n\nfunc B() {}\n")
+	cachePath := filepath.Join(t.TempDir(), "index.json")
+
+	first, err := BuildCached(root, nil, cachePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Reused != 0 {
+		t.Fatalf("first build reused %d", first.Reused)
+	}
+	if _, err := os.Stat(cachePath); err != nil {
+		t.Fatalf("cache not written: %v", err)
+	}
+	second, err := BuildCached(root, nil, cachePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Reused != len(second.Files) {
+		t.Fatalf("second build reused %d of %d", second.Reused, len(second.Files))
+	}
+	write(t, root, "a.go", "package a\n\nfunc Changed() {}\n")
+	third, err := BuildCached(root, nil, cachePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if third.Reused != len(third.Files)-1 {
+		t.Fatalf("third build reused %d of %d", third.Reused, len(third.Files))
+	}
+	f, _ := third.Find("a.go")
+	if !contains(f.Symbols, "Changed") {
+		t.Fatalf("changed file not re-read: %v", f.Symbols)
+	}
+}
+
+func TestBuildCachedIgnoresCorruptCache(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "x.go", "package x\n")
+	cachePath := filepath.Join(t.TempDir(), "bad.json")
+	if err := os.WriteFile(cachePath, []byte("not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	idx, err := BuildCached(root, nil, cachePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if idx.Reused != 0 || len(idx.Files) != 1 {
+		t.Fatalf("corrupt cache was used: reused=%d files=%d", idx.Reused, len(idx.Files))
+	}
+}
+
+func TestReferencesAndDependents(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "user/user.go", "package user\n\nfunc LoadUser() {}\n")
+	write(t, root, "svc/svc.go", "package svc\n\nimport \"example.com/x/user\"\n\nfunc Serve() { user.LoadUser() }\n")
+	write(t, root, "cmd/main.go", "package main\n\nimport \"example.com/x/user\"\n\nfunc main() {}\n")
+	idx, err := Build(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs := idx.References("LoadUser")
+	if len(refs) != 1 || refs[0] != "user/user.go" {
+		t.Fatalf("references: %v", refs)
+	}
+	if got := idx.References("loaduser"); len(got) != 1 {
+		t.Fatalf("references should be case-insensitive: %v", got)
+	}
+	importers := idx.Importers("example.com/x/user")
+	if len(importers) != 2 {
+		t.Fatalf("importers: %v", importers)
+	}
+	deps := idx.Dependents("user/user.go")
+	if !contains(deps, "svc/svc.go") || !contains(deps, "cmd/main.go") {
+		t.Fatalf("dependents: %v", deps)
+	}
+	if imps := idx.ImportsOf("cmd/main.go"); len(imps) != 1 || imps[0] != "example.com/x/user" {
+		t.Fatalf("imports: %v", imps)
+	}
+}
+
+func TestPackBoostsReferenceFiles(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "core/engine.go", "package core\n\nfunc Widget() {}\n")
+	write(t, root, "other/thing.go", "package other\n\nfunc Unrelated() {}\n")
+	write(t, root, "use/consumer.go", "package use\n\nfunc Use() { Widget() }\n")
+	idx, err := Build(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := NewManager(idx, 4000)
+	snips, _ := m.Pack("widget behavior", nil)
+	if len(snips) < 2 {
+		t.Fatalf("expected several snippets: %v", snips)
+	}
+	if snips[0].Path != "core/engine.go" {
+		t.Fatalf("declaring file should rank first: %v", snips)
+	}
+	seen := map[string]bool{}
+	for _, s := range snips {
+		seen[s.Path] = true
+	}
+	if !seen["use/consumer.go"] {
+		t.Fatalf("referencing file missing: %v", snips)
+	}
+}
+
+func contains(list []string, want string) bool {
+	for _, x := range list {
+		if x == want {
+			return true
+		}
+	}
+	return false
+}

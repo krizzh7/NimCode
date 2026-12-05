@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/nimcode/nimcode/internal/agent"
@@ -19,6 +20,7 @@ import (
 	"github.com/nimcode/nimcode/internal/gitx"
 	"github.com/nimcode/nimcode/internal/logx"
 	"github.com/nimcode/nimcode/internal/permissions"
+	"github.com/nimcode/nimcode/internal/review"
 	"github.com/nimcode/nimcode/internal/sessions"
 	"github.com/nimcode/nimcode/internal/tui"
 	"github.com/nimcode/nimcode/internal/version"
@@ -79,7 +81,7 @@ func newRoot() *cobra.Command {
 	pf.StringVar(&fl.logLevel, "log-level", "", "log level: debug, info, warn, error")
 	pf.IntVar(&fl.maxSteps, "max-steps", 0, "maximum agent steps per task")
 
-	root.AddCommand(newRun(), newInit(), newConfigCmd(), newDoctor(), newSessions(), newVersion())
+	root.AddCommand(newRun(), newTeam(), newReviewCmd(), newInit(), newConfigCmd(), newDoctor(), newSessions(), newVersion())
 	return root
 }
 
@@ -102,6 +104,110 @@ func newRun() *cobra.Command {
 			return runHeadless(cmd, args)
 		},
 	}
+}
+
+func newTeam() *cobra.Command {
+	return &cobra.Command{
+		Use:   "team [task]",
+		Short: "Run the specialist agent pipeline",
+		Long:  "Run the sequential specialist pipeline: architect, developer, reviewer, testing, security.",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runTeam(cmd, args)
+		},
+	}
+}
+
+func runTeam(cmd *cobra.Command, args []string) error {
+	task := strings.Join(args, " ")
+	if strings.TrimSpace(task) == "" {
+		data, err := io.ReadAll(cmd.InOrStdin())
+		if err != nil {
+			return err
+		}
+		task = strings.TrimSpace(string(data))
+	}
+	if task == "" {
+		return errors.New("no task; pass an argument or stdin")
+	}
+	cfg, err := resolveConfig(cmd)
+	if err != nil {
+		return err
+	}
+	setupLogging(cfg)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	a, err := app.New(ctx, cfg, permissions.PolicyApprover{Auto: cfg.AutoApprove})
+	if err != nil {
+		return err
+	}
+	defer a.Close()
+
+	out := cmd.OutOrStdout()
+	errOut := cmd.ErrOrStderr()
+	err = a.RunTeam(ctx, task, func(ev agent.Event) {
+		switch ev.Kind {
+		case agent.EventText:
+			fmt.Fprint(out, ev.Text)
+		case agent.EventNotice:
+			fmt.Fprintln(errOut, ev.Text)
+		case agent.EventToolStart:
+			if ev.Call != nil {
+				fmt.Fprintf(errOut, "  → %s\n", ev.Call.Name)
+			}
+		case agent.EventToolEnd:
+			if ev.Outcome != nil {
+				status := "ok"
+				if ev.Outcome.Err != nil {
+					status = ev.Outcome.Err.Error()
+				}
+				fmt.Fprintf(errOut, "  ← %s %s\n", ev.Outcome.Call.Name, status)
+			}
+		case agent.EventError:
+			if ev.Err != nil {
+				fmt.Fprintln(errOut, "error:", ev.Err)
+			}
+		case agent.EventDone:
+			fmt.Fprintln(out)
+		}
+	})
+	return err
+}
+
+func newReviewCmd() *cobra.Command {
+	var noModel bool
+	cmd := &cobra.Command{
+		Use:   "review",
+		Short: "Review uncommitted changes",
+		Long:  "Analyze the current uncommitted diff with deterministic rules and, when reviewer_model is configured, a validated model review.",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, err := resolveConfig(cmd)
+			if err != nil {
+				return err
+			}
+			setupLogging(cfg)
+			a, err := app.New(context.Background(), cfg, permissions.PolicyApprover{Auto: false})
+			if err != nil {
+				return err
+			}
+			defer a.Close()
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+			defer cancel()
+			rep, rerr := a.Review(ctx, !noModel)
+			if rep.Files > 0 || len(rep.Findings) > 0 {
+				fmt.Fprintln(cmd.OutOrStdout(), rep.Render())
+			}
+			if rerr != nil {
+				return rerr
+			}
+			if n := rep.CountAtLeast(review.High); n > 0 {
+				return fmt.Errorf("review found %d high-severity finding(s)", n)
+			}
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&noModel, "no-model", false, "deterministic rules only")
+	return cmd
 }
 
 func newInit() *cobra.Command {

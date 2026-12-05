@@ -122,3 +122,32 @@ func indexOf(s, sub string) int {
 	}
 	return -1
 }
+
+func TestRejectsNestedSecretInFile(t *testing.T) {
+	ws := t.TempDir()
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	content := "provider: openai\nmodel: gpt-4o-mini\nworkspace: " + ws + "\ndocker:\n  password: hunter2hunter2\n"
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Load(path, Overrides{})
+	if err == nil || !contains(err.Error(), "password") {
+		t.Fatalf("nested secret accepted: %v", err)
+	}
+}
+
+func TestAPIKeyEnvIsAllowed(t *testing.T) {
+	ws := t.TempDir()
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	content := "provider: openai\nmodel: gpt-4o-mini\napi_key_env: MY_KEY\nworkspace: " + ws + "\n"
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path, Overrides{})
+	if err != nil {
+		t.Fatalf("api_key_env should be allowed: %v", err)
+	}
+	if cfg.APIKeyEnv != "MY_KEY" {
+		t.Fatalf("api key env: %s", cfg.APIKeyEnv)
+	}
+}

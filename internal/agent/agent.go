@@ -84,6 +84,9 @@ type Agent struct {
 	Context       *ctxpkg.Manager
 	ContextBudget int
 	Metrics       *metrics.Metrics
+	// SystemExtra is appended to the system prompt, used by orchestrated
+	// specialist stages.
+	SystemExtra string
 
 	mu      sync.Mutex
 	history []conv.Message
@@ -131,6 +134,13 @@ func (a *Agent) Reset() {
 func (a *Agent) LoadHistory(msgs []conv.Message) {
 	a.mu.Lock()
 	a.history = append([]conv.Message(nil), msgs...)
+	a.mu.Unlock()
+}
+
+// AppendHistory adds messages to the conversation.
+func (a *Agent) AppendHistory(msgs []conv.Message) {
+	a.mu.Lock()
+	a.history = append(a.history, msgs...)
 	a.mu.Unlock()
 }
 
@@ -459,6 +469,11 @@ Report findings grouped by severity (critical/high/medium/low) with file:line re
 	if len(snippets) > 0 {
 		b.WriteString("\nRelevant workspace context (auto-selected, may be truncated):\n")
 		b.WriteString(ctxpkg.PromptBlock(snippets))
+	}
+	if strings.TrimSpace(a.SystemExtra) != "" {
+		b.WriteString("\n")
+		b.WriteString(a.SystemExtra)
+		b.WriteString("\n")
 	}
 	return b.String()
 }

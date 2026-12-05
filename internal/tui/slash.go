@@ -8,12 +8,30 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/nimcode/nimcode/internal/agent"
+	"github.com/nimcode/nimcode/internal/app"
 	"github.com/nimcode/nimcode/internal/commands"
 	"github.com/nimcode/nimcode/internal/conv"
+	"github.com/nimcode/nimcode/internal/review"
 	"github.com/nimcode/nimcode/internal/sessions"
 	"github.com/nimcode/nimcode/internal/tools"
 	"github.com/nimcode/nimcode/internal/version"
 )
+
+// reviewMsg carries a completed review back to the UI.
+type reviewMsg struct {
+	report review.Report
+	err    error
+}
+
+// reviewCmd runs a review off the UI goroutine.
+func reviewCmd(a *app.App) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		rep, err := a.Review(ctx, true)
+		return reviewMsg{report: rep, err: err}
+	}
+}
 
 func versionString() string { return version.Version }
 
@@ -83,9 +101,7 @@ func (m *Model) executeSlash(raw string) tea.Cmd {
 		m.app.SetMode(modes[cmd.Name])
 		m.notice("mode: " + modeLabel(modes[cmd.Name]))
 		if cmd.Name == "review" {
-			if d, err := m.app.GitDiff(context.Background()); err == nil && strings.TrimSpace(d) != "" {
-				m.notice("current changes:\n" + limitLines(d, 200))
-			}
+			return reviewCmd(m.app)
 		}
 
 	case "context":
@@ -127,6 +143,24 @@ func (m *Model) executeSlash(raw string) tea.Cmd {
 
 	case "checkpoint":
 		m.runCheckpoint(cmd.Args)
+
+	case "recover":
+		m.runRecover()
+
+	case "team":
+		task := strings.Join(cmd.Args, " ")
+		if strings.TrimSpace(task) == "" {
+			m.errored("usage: /team <task>")
+			return nil
+		}
+		if m.streaming {
+			m.errored("agent is already running")
+			return nil
+		}
+		m.items = append(m.items, chatItem{kind: "user", text: "/team " + task, at: time.Now()})
+		return m.startRun(func(ctx context.Context, em func(agent.Event)) error {
+			return m.app.RunTeam(ctx, task, em)
+		})
 
 	case "resume":
 		m.runResume(cmd.Args)
@@ -322,6 +356,36 @@ func (m *Model) runCheckpoint(args []string) {
 	}
 }
 
+func (m *Model) runRecover() {
+	plan := m.app.RecoveryPlan()
+	if plan == nil {
+		m.notice("no failed task to recover")
+		return
+	}
+	m.notice(plan.Summary())
+	if len(plan.Restorable) == 0 {
+		m.notice("nothing can be restored safely")
+		return
+	}
+	m.confirm = &confirmState{
+		question: fmt.Sprintf("Restore %d file(s) from task %s? Files changed since the task are kept.", len(plan.Restorable), plan.TaskID),
+		action: func() tea.Cmd {
+			ctx, cancel := m.bg()
+			defer cancel()
+			recovered, conflicts, err := m.app.RecoverLast(ctx)
+			if err != nil {
+				m.errored(err.Error())
+			} else {
+				m.notice(fmt.Sprintf("recovered %d file(s)", len(recovered)))
+				if len(conflicts) > 0 {
+					m.notice("kept conflicting files: " + strings.Join(conflicts, ", "))
+				}
+			}
+			return refreshIndexCmd(m.app)
+		},
+	}
+}
+
 func (m *Model) runResume(args []string) {
 	ctx, cancel := m.bg()
 	defer cancel()
@@ -472,6 +536,7 @@ Keys
   ctrl+p           command palette
   ctrl+b           toggle sidebar
   ctrl+o           expand/collapse tool cards
+  ctrl+g           select the next tool card (diff navigation)
   tab              complete command / toggle focus
   pgup/pgdn        scroll conversation
   j/k              scroll when the conversation is focused
