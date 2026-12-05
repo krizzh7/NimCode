@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -371,8 +370,6 @@ func optInt(args map[string]any, key string) (int, bool) {
 	return int(v), true
 }
 
-func exitCode(n int) *int { return &n }
-
 // stringProp is a small schema helper.
 func stringProp(desc string) map[string]any {
 	return map[string]any{"type": "string", "description": desc}
@@ -380,10 +377,6 @@ func stringProp(desc string) map[string]any {
 
 func intProp(desc string) map[string]any {
 	return map[string]any{"type": "integer", "description": desc}
-}
-
-func boolProp(desc string) map[string]any {
-	return map[string]any{"type": "boolean", "description": desc}
 }
 
 func objectSchema(props map[string]any, required ...string) map[string]any {
@@ -398,5 +391,3 @@ func objectSchema(props map[string]any, required ...string) map[string]any {
 		"additionalProperties": false,
 	}
 }
-
-func itoa(n int) string { return strconv.Itoa(n) }

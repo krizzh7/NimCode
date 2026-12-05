@@ -453,7 +453,6 @@ type httpStream struct {
 	mu     sync.Mutex
 	err    error
 	notice string
-	sent   bool
 }
 
 type streamItem struct {
