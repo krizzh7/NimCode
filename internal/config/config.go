@@ -92,9 +92,13 @@ type TeamConfig struct {
 
 // MCPServerConfig describes one Model Context Protocol server.
 type MCPServerConfig struct {
-	Command string            `mapstructure:"command"`
-	Args    []string          `mapstructure:"args"`
-	Env     map[string]string `mapstructure:"env"`
+	// Command runs a stdio server. URL connects to a remote HTTP server.
+	// Exactly one is required.
+	Command  string            `mapstructure:"command"`
+	Args     []string          `mapstructure:"args"`
+	Env      map[string]string `mapstructure:"env"`
+	URL      string            `mapstructure:"url"`
+	TokenEnv string            `mapstructure:"token_env"`
 }
 
 // MCPConfig holds MCP servers keyed by name.
@@ -492,8 +496,8 @@ func (c *Config) Validate() error {
 		}
 	}
 	for name, srv := range c.MCP.Servers {
-		if strings.TrimSpace(srv.Command) == "" {
-			problems = append(problems, fmt.Sprintf("mcp.servers.%s.command is required", name))
+		if strings.TrimSpace(srv.Command) == "" && strings.TrimSpace(srv.URL) == "" {
+			problems = append(problems, fmt.Sprintf("mcp.servers.%s requires command or url", name))
 		}
 	}
 	for role, sc := range c.Team.Models {

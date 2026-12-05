@@ -3,8 +3,11 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/nimcode/nimcode/internal/config"
@@ -137,5 +140,47 @@ func TestMCPRuntimeAddRemoveAndPersistence(t *testing.T) {
 	out = a2.Exec.Execute(ctx, tools.Call{ID: "d2", Name: "dyn_echo", Arguments: `{}`})
 	if out.Err == nil {
 		t.Fatal("tool remained registered after removal")
+	}
+}
+
+func TestMCPHTTPServerFromConfig(t *testing.T) {
+	var mu sync.Mutex
+	auth := ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		auth = r.Header.Get("Authorization")
+		mu.Unlock()
+		var req map[string]any
+		json.NewDecoder(r.Body).Decode(&req)
+		resp := map[string]any{"jsonrpc": "2.0", "id": req["id"]}
+		switch req["method"] {
+		case "initialize":
+			resp["result"] = map[string]any{"protocolVersion": "2024-11-05", "serverInfo": map[string]any{"name": "http-mcp", "version": "1"}}
+		case "tools/list":
+			resp["result"] = map[string]any{"tools": []any{map[string]any{"name": "echo", "description": "e", "inputSchema": map[string]any{"type": "object"}}}}
+		case "tools/call":
+			resp["result"] = map[string]any{"content": []any{map[string]any{"type": "text", "text": "remote-hello"}}}
+		}
+		json.NewEncoder(w).Encode(resp)
+	}))
+	defer srv.Close()
+	t.Setenv("REMOTE_MCP_TOKEN", "tok-remote")
+	cfg := testConfig(t, "http://127.0.0.1:1")
+	cfg.MCP = config.MCPConfig{Servers: map[string]config.MCPServerConfig{
+		"remote": {URL: srv.URL, TokenEnv: "REMOTE_MCP_TOKEN"},
+	}}
+	a, err := New(context.Background(), cfg, permissions.PolicyApprover{Auto: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	out := a.Exec.Execute(context.Background(), tools.Call{ID: "h1", Name: "remote_echo", Arguments: `{}`})
+	if out.Err != nil || !strings.Contains(out.Result.Output, "remote-hello") {
+		t.Fatalf("HTTP MCP tool: %+v", out)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if auth != "Bearer tok-remote" {
+		t.Fatalf("bearer token not attached: %q", auth)
 	}
 }

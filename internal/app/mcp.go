@@ -21,9 +21,11 @@ import (
 
 // persistedMCP is one entry in the runtime MCP registry.
 type persistedMCP struct {
-	Command string            `json:"command"`
-	Args    []string          `json:"args,omitempty"`
-	Env     map[string]string `json:"env,omitempty"`
+	Command  string            `json:"command,omitempty"`
+	Args     []string          `json:"args,omitempty"`
+	Env      map[string]string `json:"env,omitempty"`
+	URL      string            `json:"url,omitempty"`
+	TokenEnv string            `json:"token_env,omitempty"`
 }
 
 type mcpServer struct {
@@ -34,10 +36,10 @@ type mcpServer struct {
 
 func (s mcpServer) close() {
 	_ = s.client.Close()
-	if s.cmd.Process != nil {
+	if s.cmd != nil && s.cmd.Process != nil {
 		_ = s.cmd.Process.Kill()
+		_ = s.cmd.Wait()
 	}
-	_ = s.cmd.Wait()
 }
 
 // stdio adapts a child process's pipes to io.ReadWriteCloser.
@@ -79,7 +81,7 @@ func (a *App) startMCPServers(ctx context.Context) {
 	}
 	reg := a.loadMCPRegistry()
 	for name, sc := range a.Cfg.MCP.Servers {
-		reg[name] = persistedMCP{Command: sc.Command, Args: sc.Args, Env: sc.Env}
+		reg[name] = persistedMCP{Command: sc.Command, Args: sc.Args, Env: sc.Env, URL: sc.URL, TokenEnv: sc.TokenEnv}
 	}
 	if len(reg) == 0 {
 		return
@@ -92,53 +94,68 @@ func (a *App) startMCPServers(ctx context.Context) {
 	sort.Strings(names)
 	for _, name := range names {
 		s := reg[name]
-		if err := a.startMCPServer(ctx, name, s.Command, s.Args, s.Env); err != nil {
+		if err := a.startMCPServer(ctx, name, s.Command, s.Args, s.Env, s.URL, s.TokenEnv); err != nil {
 			logx.Warn("mcp: server unavailable", "server", name, "error", err)
 		}
 	}
 }
 
 // startMCPServer launches one server, discovers its tools, and registers them.
-func (a *App) startMCPServer(ctx context.Context, name, command string, args []string, env map[string]string) error {
-	if strings.TrimSpace(command) == "" {
-		return fmt.Errorf("command is empty")
+func (a *App) startMCPServer(ctx context.Context, name, command string, args []string, env map[string]string, serverURL, tokenEnv string) error {
+	if strings.TrimSpace(command) == "" && strings.TrimSpace(serverURL) == "" {
+		return fmt.Errorf("command or url is required")
 	}
 	for _, s := range a.mcpServers {
 		if s.name == name {
 			return fmt.Errorf("MCP server %q is already running", name)
 		}
 	}
-	cmd := exec.Command(command, args...)
-	cmd.Env = os.Environ()
-	for k, v := range env {
-		cmd.Env = append(cmd.Env, k+"="+v)
+	var (
+		client *mcp.Client
+		cmd    *exec.Cmd
+	)
+	if strings.TrimSpace(serverURL) != "" {
+		token := ""
+		if tokenEnv != "" {
+			token = os.Getenv(tokenEnv)
+		}
+		client = mcp.New(&mcp.HTTPTransport{URL: serverURL, Token: token})
+	} else {
+		cmd = exec.Command(command, args...)
+		cmd.Env = os.Environ()
+		for k, v := range env {
+			cmd.Env = append(cmd.Env, k+"="+v)
+		}
+		stdin, err := cmd.StdinPipe()
+		if err != nil {
+			return err
+		}
+		stdout, err := cmd.StdoutPipe()
+		if err != nil {
+			return err
+		}
+		cmd.Stderr = io.Discard
+		if err := cmd.Start(); err != nil {
+			return err
+		}
+		client = mcp.New(stdio{r: stdout, w: stdin})
 	}
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		return err
+	cleanup := func() {
+		_ = client.Close()
+		if cmd != nil && cmd.Process != nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
 	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return err
-	}
-	cmd.Stderr = io.Discard
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	client := mcp.New(stdio{r: stdout, w: stdin})
 	tctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	if _, err := client.Initialize(tctx); err != nil {
-		_ = client.Close()
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
+		cleanup()
 		return err
 	}
 	listed, err := client.ListTools(tctx)
 	if err != nil {
-		_ = client.Close()
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
+		cleanup()
 		return err
 	}
 	for _, tl := range listed {
@@ -172,7 +189,7 @@ func (a *App) AddMCPServer(ctx context.Context, name, command string, args []str
 	if name == "" || strings.ContainsAny(name, " \t/\\") {
 		return fmt.Errorf("invalid MCP server name %q", name)
 	}
-	if err := a.startMCPServer(ctx, name, command, args, env); err != nil {
+	if err := a.startMCPServer(ctx, name, command, args, env, "", ""); err != nil {
 		return err
 	}
 	reg := a.loadMCPRegistry()
