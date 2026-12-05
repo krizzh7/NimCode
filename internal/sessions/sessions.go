@@ -1,0 +1,372 @@
+// Package sessions persists conversations in SQLite.
+//
+// Stored content is passed through credential redaction before it is written.
+// API keys are never part of a session record.
+package sessions
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/nimcode/nimcode/internal/conv"
+	"github.com/nimcode/nimcode/internal/redact"
+	_ "modernc.org/sqlite"
+)
+
+// Session is one persisted conversation.
+type Session struct {
+	ID           string
+	Workspace    string
+	Provider     string
+	Model        string
+	Title        string
+	Status       string
+	InputTokens  int
+	OutputTokens int
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+}
+
+// Store is the SQLite session database.
+type Store struct {
+	db   *sql.DB
+	path string
+}
+
+// Open creates or opens the database at path.
+func Open(path string) (*Store, error) {
+	if path == "" || path == ":memory:" {
+		path = ":memory:"
+	} else {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return nil, fmt.Errorf("create data dir: %w", err)
+		}
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	db.SetConnMaxLifetime(0)
+	s := &Store{db: db, path: path}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	for _, pragma := range []string{
+		"PRAGMA journal_mode=WAL",
+		"PRAGMA busy_timeout=5000",
+		"PRAGMA foreign_keys=ON",
+		"PRAGMA synchronous=NORMAL",
+	} {
+		if _, err := db.ExecContext(ctx, pragma); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("%s: %w", pragma, err)
+		}
+	}
+	if err := s.migrate(ctx); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+func (s *Store) migrate(ctx context.Context) error {
+	_, err := s.db.ExecContext(ctx, `
+CREATE TABLE IF NOT EXISTS sessions (
+  id            TEXT PRIMARY KEY,
+  workspace     TEXT NOT NULL,
+  provider      TEXT NOT NULL,
+  model         TEXT NOT NULL,
+  title         TEXT NOT NULL DEFAULT '',
+  status        TEXT NOT NULL DEFAULT 'active',
+  input_tokens  INTEGER NOT NULL DEFAULT 0,
+  output_tokens INTEGER NOT NULL DEFAULT 0,
+  created_at    TEXT NOT NULL,
+  updated_at    TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS messages (
+  id           TEXT PRIMARY KEY,
+  session_id   TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  seq          INTEGER NOT NULL,
+  role         TEXT NOT NULL,
+  content      TEXT NOT NULL,
+  name         TEXT NOT NULL DEFAULT '',
+  tool_call_id TEXT NOT NULL DEFAULT '',
+  tool_calls   TEXT NOT NULL DEFAULT '',
+  created_at   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, seq);
+CREATE INDEX IF NOT EXISTS idx_sessions_updated ON sessions(updated_at DESC);
+`)
+	return err
+}
+
+// Close closes the database.
+func (s *Store) Close() error { return s.db.Close() }
+
+// Path returns the database path.
+func (s *Store) Path() string { return s.path }
+
+func newID(prefix string) string {
+	var b [6]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return fmt.Sprintf("%s_%d", prefix, time.Now().UnixNano())
+	}
+	return prefix + "_" + hex.EncodeToString(b[:])
+}
+
+// Create inserts a session and returns it with an ID and timestamps.
+func (s *Store) Create(ctx context.Context, sess Session) (*Session, error) {
+	if sess.ID == "" {
+		sess.ID = newID("ses")
+	}
+	now := time.Now().UTC()
+	if sess.CreatedAt.IsZero() {
+		sess.CreatedAt = now
+	}
+	sess.UpdatedAt = now
+	if sess.Status == "" {
+		sess.Status = "active"
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO sessions
+(id, workspace, provider, model, title, status, input_tokens, output_tokens, created_at, updated_at)
+VALUES (?,?,?,?,?,?,?,?,?,?)`,
+		sess.ID, sess.Workspace, sess.Provider, sess.Model, sess.Title, sess.Status,
+		sess.InputTokens, sess.OutputTokens, ts(sess.CreatedAt), ts(sess.UpdatedAt))
+	if err != nil {
+		return nil, err
+	}
+	return &sess, nil
+}
+
+// Update writes mutable session fields.
+func (s *Store) Update(ctx context.Context, sess *Session) error {
+	sess.UpdatedAt = time.Now().UTC()
+	_, err := s.db.ExecContext(ctx, `UPDATE sessions SET model=?, title=?, status=?, input_tokens=?, output_tokens=?, updated_at=? WHERE id=?`,
+		sess.Model, sess.Title, sess.Status, sess.InputTokens, sess.OutputTokens, ts(sess.UpdatedAt), sess.ID)
+	return err
+}
+
+// AddUsage increments token counters.
+func (s *Store) AddUsage(ctx context.Context, id string, input, output int) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE sessions SET input_tokens=input_tokens+?, output_tokens=output_tokens+?, updated_at=? WHERE id=?`,
+		input, output, ts(time.Now().UTC()), id)
+	return err
+}
+
+// AppendMessage persists one conversation message.
+func (s *Store) AppendMessage(ctx context.Context, sessionID string, m conv.Message) error {
+	var seq int
+	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq),0)+1 FROM messages WHERE session_id=?`, sessionID).Scan(&seq); err != nil {
+		return err
+	}
+	if m.ID == "" {
+		m.ID = newID("msg")
+	}
+	if m.CreatedAt.IsZero() {
+		m.CreatedAt = time.Now().UTC()
+	}
+	calls, err := json.Marshal(m.ToolCalls)
+	if err != nil {
+		return err
+	}
+	toolCalls := ""
+	if len(m.ToolCalls) > 0 {
+		toolCalls = string(calls)
+	}
+	_, err = s.db.ExecContext(ctx, `INSERT INTO messages
+(id, session_id, seq, role, content, name, tool_call_id, tool_calls, created_at)
+VALUES (?,?,?,?,?,?,?,?,?)`,
+		m.ID, sessionID, seq, m.Role, redact.String(m.Content, nil), m.Name, m.ToolCallID, toolCalls, ts(m.CreatedAt))
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `UPDATE sessions SET updated_at=? WHERE id=?`, ts(time.Now().UTC()), sessionID)
+	return err
+}
+
+// AppendMessages persists several messages in order.
+func (s *Store) AppendMessages(ctx context.Context, sessionID string, msgs []conv.Message) error {
+	for _, m := range msgs {
+		if err := s.AppendMessage(ctx, sessionID, m); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Messages loads a session's conversation in order.
+func (s *Store) Messages(ctx context.Context, sessionID string) ([]conv.Message, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, role, content, name, tool_call_id, tool_calls, created_at
+FROM messages WHERE session_id=? ORDER BY seq`, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []conv.Message
+	for rows.Next() {
+		var m conv.Message
+		var toolCalls, created string
+		if err := rows.Scan(&m.ID, &m.Role, &m.Content, &m.Name, &m.ToolCallID, &toolCalls, &created); err != nil {
+			return nil, err
+		}
+		if toolCalls != "" {
+			if err := json.Unmarshal([]byte(toolCalls), &m.ToolCalls); err != nil {
+				return nil, err
+			}
+		}
+		m.CreatedAt, _ = time.Parse(time.RFC3339Nano, created)
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// Get loads session metadata.
+func (s *Store) Get(ctx context.Context, id string) (*Session, error) {
+	row := s.db.QueryRowContext(ctx, `SELECT id, workspace, provider, model, title, status, input_tokens, output_tokens, created_at, updated_at FROM sessions WHERE id=?`, id)
+	return scanSession(row)
+}
+
+// Resume loads metadata and messages.
+func (s *Store) Resume(ctx context.Context, id string) (*Session, []conv.Message, error) {
+	sess, err := s.Get(ctx, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	msgs, err := s.Messages(ctx, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	return sess, msgs, nil
+}
+
+// List returns recent sessions, newest first.
+func (s *Store) List(ctx context.Context, limit int) ([]Session, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT id, workspace, provider, model, title, status, input_tokens, output_tokens, created_at, updated_at
+FROM sessions ORDER BY updated_at DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Session
+	for rows.Next() {
+		sess, err := scanSession(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *sess)
+	}
+	return out, rows.Err()
+}
+
+// Search finds sessions whose title, workspace, model, or message content
+// contains query.
+func (s *Store) Search(ctx context.Context, query string, limit int) ([]Session, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	like := "%" + query + "%"
+	rows, err := s.db.QueryContext(ctx, `
+SELECT DISTINCT s.id, s.workspace, s.provider, s.model, s.title, s.status, s.input_tokens, s.output_tokens, s.created_at, s.updated_at
+FROM sessions s LEFT JOIN messages m ON m.session_id = s.id
+WHERE s.title LIKE ? OR s.workspace LIKE ? OR s.model LIKE ? OR m.content LIKE ?
+ORDER BY s.updated_at DESC LIMIT ?`, like, like, like, like, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Session
+	for rows.Next() {
+		sess, err := scanSession(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *sess)
+	}
+	return out, rows.Err()
+}
+
+// Delete removes a session and its messages.
+func (s *Store) Delete(ctx context.Context, id string) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE id=?`, id)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return fmt.Errorf("session %s not found", id)
+	}
+	return nil
+}
+
+// ExportMarkdown renders a session as Markdown.
+func (s *Store) ExportMarkdown(ctx context.Context, id string) (string, error) {
+	sess, msgs, err := s.Resume(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "# NimCode session %s\n\n", sess.ID)
+	fmt.Fprintf(&b, "- Workspace: `%s`\n- Provider: %s\n- Model: %s\n- Created: %s\n- Tokens: %d in / %d out\n\n",
+		sess.Workspace, sess.Provider, sess.Model, sess.CreatedAt.Format(time.RFC3339), sess.InputTokens, sess.OutputTokens)
+	for _, m := range msgs {
+		switch m.Role {
+		case conv.RoleUser:
+			b.WriteString("## User\n\n")
+		case conv.RoleAssistant:
+			b.WriteString("## Assistant\n\n")
+		case conv.RoleTool:
+			fmt.Fprintf(&b, "### Tool result: %s\n\n", m.Name)
+		default:
+			fmt.Fprintf(&b, "## %s\n\n", m.Role)
+		}
+		b.WriteString(m.Content)
+		b.WriteString("\n\n")
+	}
+	return b.String(), nil
+}
+
+// ExportJSON renders a session and its messages as JSON.
+func (s *Store) ExportJSON(ctx context.Context, id string) ([]byte, error) {
+	sess, msgs, err := s.Resume(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	payload := map[string]any{
+		"session":  sess,
+		"messages": msgs,
+	}
+	return json.MarshalIndent(payload, "", "  ")
+}
+
+type scanner interface {
+	Scan(dest ...any) error
+}
+
+func scanSession(row scanner) (*Session, error) {
+	var sess Session
+	var created, updated string
+	if err := row.Scan(&sess.ID, &sess.Workspace, &sess.Provider, &sess.Model, &sess.Title,
+		&sess.Status, &sess.InputTokens, &sess.OutputTokens, &created, &updated); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, errors.New("session not found")
+		}
+		return nil, err
+	}
+	sess.CreatedAt, _ = time.Parse(time.RFC3339Nano, created)
+	sess.UpdatedAt, _ = time.Parse(time.RFC3339Nano, updated)
+	return &sess, nil
+}
+
+func ts(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
