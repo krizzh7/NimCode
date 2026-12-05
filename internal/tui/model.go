@@ -173,6 +173,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case approvalMsg:
 		req := msg.req
 		m.approval = &req
+		m.markAwaiting(true)
 		return m, nil
 
 	case approvalClosedMsg:
@@ -315,11 +316,30 @@ func (m *Model) handleApprovalKey(msg tea.KeyMsg) tea.Cmd {
 	switch choice {
 	case permissions.ChoiceAllowOnce:
 		label = "allowed once"
+		m.markAwaiting(false)
 	case permissions.ChoiceAllowSession:
 		label = "allowed for this session"
+		m.markAwaiting(false)
 	}
 	m.notice("permission " + label)
 	return m.approver.wait()
+}
+
+// markAwaiting moves the most recent tool card between running and awaiting
+// approval so the card reflects what is actually happening.
+func (m *Model) markAwaiting(on bool) {
+	for i := len(m.items) - 1; i >= 0; i-- {
+		if m.items[i].kind != "tool" {
+			continue
+		}
+		if on && m.items[i].state == "running" {
+			m.items[i].state = "awaiting"
+		} else if !on && m.items[i].state == "awaiting" {
+			m.items[i].state = "running"
+		}
+		break
+	}
+	m.renderItems()
 }
 
 func (m *Model) handleConfirmKey(msg tea.KeyMsg) tea.Cmd {
@@ -441,7 +461,7 @@ func (m *Model) handleAgentEvent(ev agent.Event) tea.Cmd {
 		if ev.Outcome != nil {
 			o := *ev.Outcome
 			for i := len(m.items) - 1; i >= 0; i-- {
-				if m.items[i].kind != "tool" || m.items[i].state != "running" {
+				if m.items[i].kind != "tool" || (m.items[i].state != "running" && m.items[i].state != "awaiting") {
 					continue
 				}
 				if o.Call.ID != "" && m.items[i].call != nil && m.items[i].call.ID != o.Call.ID {
@@ -760,6 +780,9 @@ func (m *Model) renderTool(it chatItem, width int) string {
 	switch it.state {
 	case "running":
 		icon = m.styles.Accent.Render(m.spinner.View())
+	case "awaiting":
+		icon = m.styles.Warn.Render("⏸")
+		meta = append(meta, "awaiting approval")
 	case "ok":
 		icon = m.styles.ToolOK.Render("✓")
 	case "failed":

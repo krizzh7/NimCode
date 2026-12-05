@@ -10,6 +10,7 @@ import (
 	"github.com/nimcode/nimcode/internal/agent"
 	"github.com/nimcode/nimcode/internal/commands"
 	"github.com/nimcode/nimcode/internal/conv"
+	"github.com/nimcode/nimcode/internal/sessions"
 	"github.com/nimcode/nimcode/internal/tools"
 	"github.com/nimcode/nimcode/internal/version"
 )
@@ -106,7 +107,7 @@ func (m *Model) executeSlash(raw string) tea.Cmd {
 		}
 
 	case "git":
-		m.runGit(cmd.Args)
+		return m.runGit(cmd.Args)
 
 	case "commit":
 		msg := strings.Join(cmd.Args, " ")
@@ -196,20 +197,21 @@ func (m *Model) executeSlash(raw string) tea.Cmd {
 	return nil
 }
 
-func (m *Model) runGit(args []string) {
+func (m *Model) runGit(args []string) tea.Cmd {
 	ctx, cancel := m.bg()
 	defer cancel()
 	sub := "status"
 	if len(args) > 0 {
 		sub = args[0]
 	}
+	rest := args[1:]
 	switch sub {
 	case "status":
 		m.notice(m.app.GitStatusText(ctx))
 	case "log":
 		n := 10
-		if len(args) > 1 {
-			fmt.Sscanf(args[1], "%d", &n)
+		if len(rest) > 0 {
+			fmt.Sscanf(rest[0], "%d", &n)
 		}
 		out, err := m.app.GitLog(ctx, n)
 		if err != nil {
@@ -222,7 +224,7 @@ func (m *Model) runGit(args []string) {
 	case "branches":
 		if m.app.Git == nil {
 			m.errored("not a git repository")
-			return
+			return nil
 		}
 		list, err := m.app.Git.ListBranches(ctx)
 		if err != nil {
@@ -230,9 +232,46 @@ func (m *Model) runGit(args []string) {
 		} else {
 			m.notice(strings.Join(list, "\n"))
 		}
+	case "stage":
+		if err := m.app.GitStage(ctx, rest...); err != nil {
+			m.errored(err.Error())
+		} else {
+			m.notice("staged changes")
+		}
+		return m.gitInfoCmd()
+	case "unstage":
+		if err := m.app.GitUnstage(ctx, rest...); err != nil {
+			m.errored(err.Error())
+		} else {
+			m.notice("unstaged changes")
+		}
+		return m.gitInfoCmd()
+	case "switch":
+		if len(rest) < 1 {
+			m.errored("usage: /git switch <branch>")
+			return nil
+		}
+		if err := m.app.GitSwitch(ctx, rest[0]); err != nil {
+			m.errored(err.Error())
+		} else {
+			m.notice("switched to " + rest[0])
+		}
+		return m.gitInfoCmd()
+	case "create":
+		if len(rest) < 1 {
+			m.errored("usage: /git create <branch>")
+			return nil
+		}
+		if err := m.app.GitCreateBranch(ctx, rest[0]); err != nil {
+			m.errored(err.Error())
+		} else {
+			m.notice("created and switched to " + rest[0])
+		}
+		return m.gitInfoCmd()
 	default:
-		m.errored("usage: /git [status|log|branch|branches]")
+		m.errored("usage: /git [status|log|branch|branches|stage|unstage|switch|create]")
 	}
+	return nil
 }
 
 func (m *Model) runCheckpoint(args []string) {
@@ -292,20 +331,46 @@ func (m *Model) runResume(args []string) {
 			m.errored(err.Error())
 			return
 		}
-		if len(list) == 0 {
-			m.notice("no saved sessions")
+		m.showSessions(list)
+		return
+	}
+	switch args[0] {
+	case "search":
+		query := strings.Join(args[1:], " ")
+		if strings.TrimSpace(query) == "" {
+			m.errored("usage: /resume search <text>")
 			return
 		}
-		var b strings.Builder
-		b.WriteString("saved sessions (resume with /resume <id>):\n")
-		for _, s := range list {
-			title := s.Title
-			if title == "" {
-				title = "(untitled)"
-			}
-			fmt.Fprintf(&b, "  %s  %s  %-20s %s\n", s.ID, s.UpdatedAt.Local().Format("2006-01-02 15:04"), s.Model, truncate(title, 40))
+		list, err := m.app.Store.Search(ctx, query, 15)
+		if err != nil {
+			m.errored(err.Error())
+			return
 		}
-		m.notice(strings.TrimRight(b.String(), "\n"))
+		if len(list) == 0 {
+			m.notice("no sessions matched " + query)
+			return
+		}
+		m.showSessions(list)
+		return
+	case "delete":
+		if len(args) < 2 {
+			m.errored("usage: /resume delete <id>")
+			return
+		}
+		id := args[1]
+		m.confirm = &confirmState{
+			question: "Delete session " + id + " permanently?",
+			action: func() tea.Cmd {
+				ctx, cancel := m.bg()
+				defer cancel()
+				if err := m.app.Store.Delete(ctx, id); err != nil {
+					m.errored(err.Error())
+				} else {
+					m.notice("deleted session " + id)
+				}
+				return nil
+			},
+		}
 		return
 	}
 	id := args[0]
@@ -324,6 +389,23 @@ func (m *Model) runResume(args []string) {
 	}
 	m.loadMessages(msgs)
 	m.notice(fmt.Sprintf("resumed session %s (%d messages)", id, len(msgs)))
+}
+
+func (m *Model) showSessions(list []sessions.Session) {
+	if len(list) == 0 {
+		m.notice("no saved sessions")
+		return
+	}
+	var b strings.Builder
+	b.WriteString("saved sessions (resume with /resume <id>, delete with /resume delete <id>):\n")
+	for _, s := range list {
+		title := s.Title
+		if title == "" {
+			title = "(untitled)"
+		}
+		fmt.Fprintf(&b, "  %s  %s  %-20s %s\n", s.ID, s.UpdatedAt.Local().Format("2006-01-02 15:04"), s.Model, truncate(title, 40))
+	}
+	m.notice(strings.TrimRight(b.String(), "\n"))
 }
 
 func (m *Model) loadMessages(msgs []conv.Message) {

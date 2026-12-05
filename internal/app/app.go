@@ -95,7 +95,7 @@ func New(ctx context.Context, cfg *config.Config, approver permissions.Approver)
 		},
 	}
 
-	prov, err := BuildProvider(cfg)
+	prov, err := BuildProvider(cfg, a.Metrics.AddRetry)
 	if err != nil {
 		return nil, err
 	}
@@ -135,7 +135,9 @@ func New(ctx context.Context, cfg *config.Config, approver permissions.Approver)
 }
 
 // BuildProvider constructs the OpenAI-compatible client for the config.
-func BuildProvider(cfg *config.Config) (provider.Provider, error) {
+// onRetry, when set, is called for every retried request so retries can be
+// counted in session metrics.
+func BuildProvider(cfg *config.Config, onRetry func()) (provider.Provider, error) {
 	key, _ := cfg.APIKey() // a missing key surfaces as a clear error on first request
 	requireKey := cfg.Provider == "nvidia" || cfg.Provider == "openai" || cfg.Provider == "openrouter"
 	reqTimeout, err := cfg.RequestTimeoutDuration()
@@ -150,6 +152,7 @@ func BuildProvider(cfg *config.Config) (provider.Provider, error) {
 		Model:      cfg.Model,
 		RequireKey: requireKey,
 		HTTP:       &http.Client{Timeout: reqTimeout},
+		OnRetry:    onRetry,
 	})
 }
 
@@ -256,7 +259,7 @@ func (a *App) SwitchProvider(name string) error {
 	a.Cfg.Model = preset.Model
 	a.Cfg.BaseURL = preset.BaseURL
 	a.Cfg.APIKeyEnv = preset.KeyEnv
-	prov, err := BuildProvider(a.Cfg)
+	prov, err := BuildProvider(a.Cfg, a.Metrics.AddRetry)
 	if err != nil {
 		return err
 	}
@@ -398,6 +401,38 @@ func (a *App) GitLog(ctx context.Context, limit int) (string, error) {
 		return "", fmt.Errorf("not a git repository")
 	}
 	return a.Git.Log(ctx, limit)
+}
+
+// GitStage stages paths, or everything when none are given.
+func (a *App) GitStage(ctx context.Context, paths ...string) error {
+	if a.Git == nil {
+		return fmt.Errorf("not a git repository")
+	}
+	return a.Git.Stage(ctx, paths...)
+}
+
+// GitUnstage removes paths from the index.
+func (a *App) GitUnstage(ctx context.Context, paths ...string) error {
+	if a.Git == nil {
+		return fmt.Errorf("not a git repository")
+	}
+	return a.Git.Unstage(ctx, paths...)
+}
+
+// GitSwitch checks out an existing branch.
+func (a *App) GitSwitch(ctx context.Context, name string) error {
+	if a.Git == nil {
+		return fmt.Errorf("not a git repository")
+	}
+	return a.Git.Checkout(ctx, name)
+}
+
+// GitCreateBranch creates and checks out a branch.
+func (a *App) GitCreateBranch(ctx context.Context, name string) error {
+	if a.Git == nil {
+		return fmt.Errorf("not a git repository")
+	}
+	return a.Git.CreateBranch(ctx, name)
 }
 
 // Commit stages all changes and commits.

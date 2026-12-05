@@ -11,6 +11,7 @@ import (
 	"github.com/nimcode/nimcode/internal/agent"
 	"github.com/nimcode/nimcode/internal/app"
 	"github.com/nimcode/nimcode/internal/config"
+	"github.com/nimcode/nimcode/internal/conv"
 	"github.com/nimcode/nimcode/internal/metrics"
 	"github.com/nimcode/nimcode/internal/permissions"
 	"github.com/nimcode/nimcode/internal/provider"
@@ -348,5 +349,76 @@ func TestTabCompletesCommand(t *testing.T) {
 	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyTab})
 	if m.input.Value() != "/stats " {
 		t.Fatalf("completion: %q", m.input.Value())
+	}
+}
+
+func TestAwaitingApprovalCardState(t *testing.T) {
+	m, ap := testModel(t)
+	m.events = make(chan agent.Event, 8)
+	m.streaming = true
+	call := tools.Call{ID: "c1", Name: "write_file"}
+	m, _ = step(t, m, agentEventMsg(agent.Event{Kind: agent.EventToolStart, Call: &call}))
+
+	req := permissions.Request{Tool: "write_file", Class: permissions.ClassWrite, Paths: []string{"a.txt"}}
+	got := make(chan permissions.Choice, 1)
+	go func() {
+		c, _ := ap.Approve(context.Background(), req)
+		got <- c
+	}()
+	var delivered permissions.Request
+	select {
+	case delivered = <-ap.requests:
+	case <-time.After(2 * time.Second):
+		t.Fatal("no approval request")
+	}
+	m, _ = step(t, m, approvalMsg{req: delivered})
+	if m.items[0].state != "awaiting" {
+		t.Fatalf("card state: %s", m.items[0].state)
+	}
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("a")})
+	if m.items[0].state != "running" {
+		t.Fatalf("card state after allow: %s", m.items[0].state)
+	}
+	select {
+	case c := <-got:
+		if c != permissions.ChoiceAllowOnce {
+			t.Fatalf("choice: %s", c)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("decision not delivered")
+	}
+	// The tool result must still update the card after the awaiting phase.
+	out := tools.Outcome{Call: call, Result: tools.Result{Output: "ok"}}
+	m, _ = step(t, m, agentEventMsg(agent.Event{Kind: agent.EventToolEnd, Outcome: &out}))
+	if m.items[0].state != "ok" {
+		t.Fatalf("final state: %s", m.items[0].state)
+	}
+}
+
+func TestResumeSearchAndDelete(t *testing.T) {
+	m, _ := testModel(t)
+	if err := m.app.Store.AppendMessage(context.Background(), m.app.Session.ID, conv.Message{Role: conv.RoleUser, Content: "unique-search-token"}); err != nil {
+		t.Fatal(err)
+	}
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("/resume search unique-search-token")})
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+	found := false
+	for _, it := range m.items {
+		if it.kind == "notice" && strings.Contains(it.text, m.app.Session.ID) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("search did not list the session: %+v", m.items)
+	}
+
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("/resume delete " + m.app.Session.ID)})
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+	if m.confirm == nil {
+		t.Fatal("delete did not ask for confirmation")
+	}
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")})
+	if _, err := m.app.Store.Get(context.Background(), m.app.Session.ID); err == nil {
+		t.Fatal("session was not deleted")
 	}
 }

@@ -267,7 +267,35 @@ func newSessions() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.AddCommand(list, show, del)
+	search := &cobra.Command{
+		Use:   "search <query>",
+		Short: "Search session titles and message content",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, err := resolveConfig(cmd)
+			if err != nil {
+				return err
+			}
+			st, err := sessions.Open(cfg.DBPath())
+			if err != nil {
+				return err
+			}
+			defer st.Close()
+			list, err := st.Search(context.Background(), args[0], 30)
+			if err != nil {
+				return err
+			}
+			if len(list) == 0 {
+				fmt.Fprintln(cmd.OutOrStdout(), "no matching sessions")
+				return nil
+			}
+			for _, s := range list {
+				fmt.Fprintf(cmd.OutOrStdout(), "%s  %s  %-24s %s\n", s.ID, s.UpdatedAt.Local().Format("2006-01-02 15:04"), s.Model, s.Title)
+			}
+			return nil
+		},
+	}
+	cmd.AddCommand(list, show, del, search)
 	return cmd
 }
 
