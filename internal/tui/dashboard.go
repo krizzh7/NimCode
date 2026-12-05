@@ -10,12 +10,13 @@ import (
 
 // hotspot is a clickable screen region recorded during View.
 type hotspot struct {
+	id             string
 	x0, y0, x1, y1 int
 	action         func() tea.Cmd
 }
 
-func (m *Model) addHotspot(x0, y0, x1, y1 int, action func() tea.Cmd) {
-	m.hotspots = append(m.hotspots, hotspot{x0: x0, y0: y0, x1: x1, y1: y1, action: action})
+func (m *Model) addHotspot(id string, x0, y0, x1, y1 int, action func() tea.Cmd) {
+	m.hotspots = append(m.hotspots, hotspot{id: id, x0: x0, y0: y0, x1: x1, y1: y1, action: action})
 }
 
 // leftNavWidth is the fixed navigation column, hidden on narrow terminals.
@@ -32,6 +33,8 @@ func (m *Model) leftNavView(width, height, top int) string {
 	accent := lipgloss.NewStyle().Foreground(lipgloss.Color(t.Accent))
 	active := lipgloss.NewStyle().Foreground(lipgloss.Color(t.Accent2)).
 		Background(lipgloss.Color("#1A1030")).Bold(true).Padding(0, 1)
+	hover := lipgloss.NewStyle().Foreground(lipgloss.Color(t.Accent2)).
+		Background(lipgloss.Color("#241640")).Padding(0, 1)
 	idle := lipgloss.NewStyle().Foreground(lipgloss.Color(t.FG)).Padding(0, 1)
 
 	lines := []string{
@@ -41,26 +44,29 @@ func (m *Model) leftNavView(width, height, top int) string {
 		"  " + m.styles.Muted.Render("Code. Command. Create."),
 		"",
 	}
-	items := []struct{ label, cmd string }{
-		{"⌂  Home", ""},
-		{"›_  Commands", "palette"},
-		{"⚒  Tools", "/tools"},
-		{"⚙  Settings", "/permissions"},
-		{"ⓘ  About", "/about"},
+	items := []struct{ id, label, cmd string }{
+		{"home", "⌂  Home", ""},
+		{"commands", "›_  Commands", "palette"},
+		{"tools", "⚒  Tools", "/tools"},
+		{"settings", "⚙  Settings", "settings"},
+		{"about", "ⓘ  About", "about"},
 	}
 	navStart := len(lines)
 	for i := range items {
 		style := idle
-		if i == 0 {
+		if m.hoverID == "nav-"+items[i].id {
+			style = hover
+		} else if i == 0 && m.panel == "" {
 			style = active
 		}
 		lines = append(lines, style.Width(width-4).Render(items[i].label))
 	}
 	for i := range items {
-		cmd := items[i].cmd
-		m.addHotspot(0, top+navStart+i, width, top+navStart+i+1, func() tea.Cmd {
-			switch cmd {
+		item := items[i]
+		m.addHotspot("nav-"+item.id, 0, top+navStart+i, width, top+navStart+i+1, func() tea.Cmd {
+			switch item.cmd {
 			case "":
+				m.panel = ""
 				m.vp.GotoTop()
 				m.statusMsg = "home"
 				return nil
@@ -69,8 +75,11 @@ func (m *Model) leftNavView(width, height, top int) string {
 				m.palette.query = ""
 				m.palette.selected = 0
 				return nil
+			case "settings", "about":
+				m.panel = item.cmd
+				return nil
 			default:
-				return m.executeSlash(cmd)
+				return m.executeSlash(item.cmd)
 			}
 		})
 	}
@@ -97,12 +106,13 @@ var welcomeArt = []string{
 	`  ▄▄▄▄▄▄▄▄▄▄▄▄▄██████████████▄▄▄▄▄▄▄▄▄▄▄▄`,
 	`              ▀████████████████▀`,
 	`      ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄`,
-	`                  ▄▄███▄▄`,
-	`                 ██████████        ▄▄▄▄▄▄▄`,
-	`                ▐██████████▌      █████████`,
-	`                 ██████████        ▀█████▀`,
-	`                ▄██████████▄`,
-	`                 ▀███▀ ▀███▀`,
+	`                  ▄▄███▄▄        ▄▄▄▄▄▄▄▄▄▄▄`,
+	`                 ██████████     █████████████`,
+	`                ▐██████████▌     ▀█████████▀`,
+	`                 ██████████        ███████`,
+	`                ▄██████████▄      ▄███████▄`,
+	`                 ▀███▀ ▀███▀        ▀█████▀`,
+	`        ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄`,
 }
 
 // dashboardView is the cinematic welcome page shown before a conversation.
@@ -147,14 +157,18 @@ func (m *Model) dashboardView(width, height, top, leftW int) string {
 		cardW = 20
 	}
 	cardStart := len(lines)
-	for _, c := range cards {
-		line := accent.Render(c.cmd) + "  " + m.styles.Muted.Render(c.label)
-		add("  " + cardStyle.Width(cardW).Render(line))
+	for i := range cards {
+		cs := cardStyle
+		if m.hoverID == "card-"+cards[i].cmd {
+			cs = cs.Background(lipgloss.Color("#241640"))
+		}
+		line := accent.Render(cards[i].cmd) + "  " + m.styles.Muted.Render(cards[i].label)
+		add("  " + cs.Width(cardW).Render(line))
 	}
 	for i := range cards {
-		cmd := cards[i].cmd
+		c := cards[i]
 		y := top + cardStart + i
-		m.addHotspot(leftW+2, y, leftW+2+cardW+2, y+1, func() tea.Cmd { return m.executeSlash(cmd) })
+		m.addHotspot("card-"+c.cmd, leftW+2, y, leftW+2+cardW+2, y+1, func() tea.Cmd { return m.executeSlash(c.cmd) })
 	}
 	for len(lines) < height {
 		add("")
@@ -177,4 +191,16 @@ func (m *Model) handleHotspot(x, y int) (tea.Cmd, bool) {
 		}
 	}
 	return nil, false
+}
+
+// updateHover records which hotspot the pointer is over.
+func (m *Model) updateHover(x, y int) {
+	m.hoverID = ""
+	for i := len(m.hotspots) - 1; i >= 0; i-- {
+		h := m.hotspots[i]
+		if x >= h.x0 && x < h.x1 && y >= h.y0 && y < h.y1 {
+			m.hoverID = h.id
+			return
+		}
+	}
 }

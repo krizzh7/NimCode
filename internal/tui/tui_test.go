@@ -592,13 +592,13 @@ func TestDashboardMouseHotspots(t *testing.T) {
 	if len(m.hotspots) < 9 {
 		t.Fatalf("expected nav and card hotspots, got %d", len(m.hotspots))
 	}
-	home := m.hotspots[0]
+	home := findHotspot(t, m, "nav-home")
 	m, _ = step(t, m, tea.MouseMsg{X: home.x0, Y: home.y0, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
 	if m.statusMsg != "home" {
 		t.Fatalf("home nav did not activate: %q", m.statusMsg)
 	}
 	_ = m.View()
-	card := m.hotspots[5] // first shortcut card: /help
+	card := findHotspot(t, m, "card-/help")
 	m, _ = step(t, m, tea.MouseMsg{X: card.x0, Y: card.y0, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
 	found := false
 	for _, it := range m.items {
@@ -608,5 +608,54 @@ func TestDashboardMouseHotspots(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("clicking the /help card did not execute /help")
+	}
+}
+
+func findHotspot(t *testing.T, m *Model, id string) hotspot {
+	t.Helper()
+	for _, h := range m.hotspots {
+		if h.id == id {
+			return h
+		}
+	}
+	t.Fatalf("hotspot %q not found", id)
+	return hotspot{}
+}
+
+func TestSettingsAndAboutPanels(t *testing.T) {
+	m, _ := testModel(t)
+	_ = m.View()
+	st := findHotspot(t, m, "nav-settings")
+	m, _ = step(t, m, tea.MouseMsg{X: st.x0, Y: st.y0, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	if m.panel != "settings" {
+		t.Fatalf("settings panel not opened: %q", m.panel)
+	}
+	if !strings.Contains(m.View(), "Settings") {
+		t.Fatal("settings panel not rendered")
+	}
+	auto := m.app.Perm.Auto()
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("a")})
+	if m.app.Perm.Auto() == auto {
+		t.Fatal("auto-approve toggle did not work")
+	}
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEsc})
+	if m.panel != "" {
+		t.Fatal("panel did not close")
+	}
+	_ = m.View()
+	ab := findHotspot(t, m, "nav-about")
+	m, _ = step(t, m, tea.MouseMsg{X: ab.x0, Y: ab.y0, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	if m.panel != "about" || !strings.Contains(m.View(), "Apache-2.0") {
+		t.Fatalf("about panel: %q", m.panel)
+	}
+}
+
+func TestHoverElevation(t *testing.T) {
+	m, _ := testModel(t)
+	_ = m.View()
+	card := findHotspot(t, m, "card-/tools")
+	m, _ = step(t, m, tea.MouseMsg{X: card.x0, Y: card.y0, Action: tea.MouseActionMotion})
+	if m.hoverID != "card-/tools" {
+		t.Fatalf("hover not tracked: %q", m.hoverID)
 	}
 }
