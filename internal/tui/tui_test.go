@@ -484,6 +484,28 @@ func TestReviewPanel(t *testing.T) {
 	}
 }
 
+func TestShiftTabCyclesModes(t *testing.T) {
+	m, _ := testModel(t)
+	want := []agent.Mode{agent.ModePlan, agent.ModeAsk, agent.ModeReview, agent.ModeAgent}
+	for _, w := range want {
+		m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyShiftTab})
+		if got := m.app.Agent.GetMode(); got != w {
+			t.Fatalf("mode: got %s want %s", got, w)
+		}
+	}
+}
+
+func TestDashboardAnimates(t *testing.T) {
+	m, _ := testModel(t)
+	m.pulse = 0
+	first := m.View()
+	m.pulse = 1
+	second := m.View()
+	if first == second {
+		t.Fatal("dashboard does not change between animation frames")
+	}
+}
+
 func TestContextGauge(t *testing.T) {
 	m, _ := testModel(t)
 	m.app.Metrics.SetBudget(1000)
@@ -561,5 +583,30 @@ func TestComparePanel(t *testing.T) {
 	}
 	if m.comparing || m.state != "idle" {
 		t.Fatalf("state: comparing=%v state=%s", m.comparing, m.state)
+	}
+}
+
+func TestDashboardMouseHotspots(t *testing.T) {
+	m, _ := testModel(t)
+	_ = m.View()
+	if len(m.hotspots) < 9 {
+		t.Fatalf("expected nav and card hotspots, got %d", len(m.hotspots))
+	}
+	home := m.hotspots[0]
+	m, _ = step(t, m, tea.MouseMsg{X: home.x0, Y: home.y0, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	if m.statusMsg != "home" {
+		t.Fatalf("home nav did not activate: %q", m.statusMsg)
+	}
+	_ = m.View()
+	card := m.hotspots[5] // first shortcut card: /help
+	m, _ = step(t, m, tea.MouseMsg{X: card.x0, Y: card.y0, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	found := false
+	for _, it := range m.items {
+		if it.kind == "notice" && strings.Contains(it.text, "Commands") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("clicking the /help card did not execute /help")
 	}
 }

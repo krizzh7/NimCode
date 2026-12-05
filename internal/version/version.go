@@ -6,7 +6,7 @@ import "strings"
 // These values are overridden at release time with
 // -ldflags "-X github.com/nimcode/nimcode/internal/version.Version=...".
 var (
-	Version = "3.1.1-dev"
+	Version = "3.2.0-dev"
 	Commit  = ""
 	Date    = ""
 )

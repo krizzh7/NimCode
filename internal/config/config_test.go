@@ -23,10 +23,10 @@ func TestLoadDefaultsAndFlagOverride(t *testing.T) {
 	if cfg.APIKeyEnv != "NVIDIA_API_KEY" {
 		t.Fatalf("key env %s", cfg.APIKeyEnv)
 	}
-	if cfg.MaxSteps != 20 {
+	if cfg.MaxSteps != 0 {
 		t.Fatalf("steps %d", cfg.MaxSteps)
 	}
-	if cfg.Theme != "mocha" {
+	if cfg.Theme != "obsidian" {
 		t.Fatalf("theme %s", cfg.Theme)
 	}
 	model := "custom-model"
