@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -318,6 +319,45 @@ func (m *Model) executeSlash(raw string) tea.Cmd {
 			return m.app.RunTeam(ctx, task, em)
 		})
 
+	case "projects":
+		ctx, cancel := m.bg()
+		defer cancel()
+		list, err := m.app.Store.List(ctx, 10)
+		if err != nil {
+			m.errored(err.Error())
+			return nil
+		}
+		var b strings.Builder
+		b.WriteString("workspace: " + m.app.WS.Root + "\n")
+		if len(list) == 0 {
+			b.WriteString("no saved projects or sessions yet")
+		}
+		for _, sess := range list {
+			fmt.Fprintf(&b, "  %s  %s  %s\n", sess.ID, sess.UpdatedAt.Local().Format("2006-01-02 15:04"), truncate(sess.Title, 40))
+		}
+		m.notice(strings.TrimRight(b.String(), "\n"))
+
+	case "tools":
+		names := m.app.Exec.Names()
+		var b strings.Builder
+		fmt.Fprintf(&b, "%d tools:\n", len(names))
+		for _, n := range names {
+			fmt.Fprintf(&b, "  %-22s %s\n", n, m.app.Exec.ClassOf(n))
+		}
+		m.notice(strings.TrimRight(b.String(), "\n"))
+
+	case "run":
+		if len(cmd.Args) == 0 {
+			m.notice("usage: /run <shell command>\nExecutes through the permission engine; approval is required unless the policy allows it.")
+			return nil
+		}
+		return m.runShell(strings.Join(cmd.Args, " "))
+
+	case "about":
+		m.notice(version.Info() + "\nworkspace: " + m.app.WS.Root +
+			"\nprovider: " + m.app.Cfg.Provider + "  model: " + m.app.Cfg.Model +
+			"\nlicense: Apache-2.0\nhttps://github.com/krizzh7/NimCode")
+
 	case "resume":
 		m.runResume(cmd.Args)
 
@@ -539,6 +579,18 @@ func (m *Model) runRecover() {
 			}
 			return refreshIndexCmd(m.app)
 		},
+	}
+}
+
+type runResultMsg struct{ outcome tools.Outcome }
+
+// runShell executes one shell command as a background command so approval
+// prompts remain interactive while it runs.
+func (m *Model) runShell(command string) tea.Cmd {
+	exec := m.app.Exec
+	args, _ := json.Marshal(map[string]string{"command": command})
+	return func() tea.Msg {
+		return runResultMsg{outcome: exec.Execute(context.Background(), tools.Call{ID: "dashboard-run", Name: "run_bash", Arguments: string(args)})}
 	}
 }
 
@@ -808,6 +860,7 @@ Keys
   ctrl+j           newline
   ctrl+p           command palette
   ctrl+b           toggle sidebar
+  shift+tab        cycle agent / plan / ask / review
   ctrl+o           expand/collapse tool cards
   ctrl+g           select the next tool card (diff navigation)
   tab              complete command / toggle focus
