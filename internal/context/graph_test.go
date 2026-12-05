@@ -108,12 +108,35 @@ func TestBoundariesTestImportedByProduction(t *testing.T) {
 	})
 	found := false
 	for _, b := range idx.Boundaries() {
-		if b.Kind == "test-imported-by-production" && b.Detail == "tests/helper_test.go" {
+		if b.Kind == "test-imported-by-production" && b.Detail == "example.com/x/tests" {
 			found = true
+			if !contains(b.Files, "tests/helper_test.go") || !contains(b.Files, "prod/prod.go") {
+				t.Fatalf("boundary files: %v", b.Files)
+			}
 		}
 	}
 	if !found {
 		t.Fatalf("boundary not reported: %+v", idx.Boundaries())
+	}
+}
+
+func TestImportsDoNotResolveToTestFiles(t *testing.T) {
+	idx := buildIndex(t, map[string]string{
+		"pkg/lib.go":      "package pkg\n\nfunc Lib() {}\n",
+		"pkg/lib_test.go": "package pkg\n\nfunc TestLib(t *testing.T) {}\n",
+		"use/use.go":      "package use\n\nimport \"example.com/x/pkg\"\n",
+	})
+	g := idx.DependencyGraph()
+	if !contains(g["use/use.go"], "pkg/lib.go") {
+		t.Fatalf("package import missing: %v", g["use/use.go"])
+	}
+	if contains(g["use/use.go"], "pkg/lib_test.go") {
+		t.Fatalf("import resolved to a test file: %v", g["use/use.go"])
+	}
+	for _, b := range idx.Boundaries() {
+		if b.Kind == "test-imported-by-production" {
+			t.Fatalf("false positive boundary: %+v", b)
+		}
 	}
 }
 

@@ -96,6 +96,8 @@ type Agent struct {
 	// ResponseFormat requests provider-native structured output when the
 	// endpoint supports it. The client downgrades gracefully if it does not.
 	ResponseFormat map[string]any
+	// DisableTools forces a text-only turn, used for model comparison.
+	DisableTools bool
 
 	mu      sync.Mutex
 	history []conv.Message
@@ -293,7 +295,7 @@ func (a *Agent) Run(ctx context.Context, prompt string, em func(Event)) error {
 		emitState(em, StateReasoning)
 		msgs := append([]conv.Message{{Role: conv.RoleSystem, Content: a.systemPrompt(snippets)}}, a.snapshot()...)
 		req := provider.Request{Model: a.Provider.Model(), Messages: msgs, Temperature: 0.2, ResponseFormat: a.ResponseFormat}
-		if a.Provider.Capabilities().Tools {
+		if a.Provider.Capabilities().Tools && !a.DisableTools {
 			req.Tools = a.definitions()
 		}
 		start := time.Now()

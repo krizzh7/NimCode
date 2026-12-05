@@ -298,3 +298,20 @@ func TestResponsibleMapping(t *testing.T) {
 		t.Fatalf("fallback: %v", got)
 	}
 }
+
+func TestRunCountsSkipped(t *testing.T) {
+	r := Run(context.Background(), shell(t), Plan{Framework: FrameworkGo, Command: `echo '--- SKIP: TestSkipped'; echo '--- PASS: TestOk'; exit 0`})
+	if !r.Passed {
+		t.Fatalf("skipped test should not fail the suite: %+v", r)
+	}
+	if r.Skipped != 1 {
+		t.Fatalf("skipped: %d", r.Skipped)
+	}
+	if rep := (Report{Final: r}); !strings.Contains(rep.Render(), "skipped tests: 1") {
+		t.Fatalf("report:\n%s", rep.Render())
+	}
+	r = Run(context.Background(), shell(t), Plan{Framework: FrameworkPytest, Command: `echo '1 skipped in 0.10s'; exit 0`})
+	if r.Skipped != 1 {
+		t.Fatalf("pytest skipped summary: %d", r.Skipped)
+	}
+}

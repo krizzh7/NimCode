@@ -60,6 +60,12 @@ or separate runtime is required.
 - **Multi-model orchestration:** per-stage provider, model, fallback list,
   token budget, and structured-output request, plus an independent reviewer
   model/provider.
+- **Model comparison:** the same prompt against several configured models,
+  read-only and isolated, reporting latency, time to first token, token usage,
+  and per-model failures (`/compare`, `nimcode compare`).
+- **Architecture explorer:** dependency graph summary and per-file imports,
+  direct dependents, transitive impact, related tests, and boundaries
+  (`/deps`, `nimcode deps`).
 - **13 tools:** read/write/edit file, list/search files, shell, Git status,
   diff, log, branch, create branch, commit, and checkpoint restore.
 - **Defense in depth:** canonical-path workspace containment, strict tool
@@ -193,8 +199,8 @@ Slash commands in the TUI, also usable from the command palette:
 
 ```
 /help /model /provider /theme /agent /plan /ask /review
-/context /map /diff /git /commit /checkpoint /recover /team
-/verify /memory /benchmark
+/context /map /deps /diff /git /commit /checkpoint /recover /team
+/verify /memory /benchmark /compare
 /resume /export /stats /permissions /clear /compact /quit
 ```
 
@@ -207,6 +213,8 @@ nimcode team [task]    run the specialist pipeline headlessly
 nimcode review         review uncommitted changes (--no-model for rules only)
 nimcode verify         run tests (--fix for bounded repair)
 nimcode benchmark      run the deterministic suite (--model for a real model)
+nimcode compare        compare models on one prompt (--models a,b)
+nimcode deps [file]    dependency graph, impact, related tests
 nimcode memory         list|add|search|confirm|reject|correct|delete|context
 nimcode version
 nimcode init           write a starter config
@@ -322,7 +330,6 @@ internal/
   default; it protects database copies and backups, not a compromised data dir.
 - The model benchmark suite and per-stage alternative providers require their
   API keys; without credentials only the deterministic suite runs.
-- Model-comparison UI is not implemented.
 
 See [docs/audit-2.0.md](docs/audit-2.0.md) for the 2.0 audit and what is
 verified versus unverified.
@@ -331,8 +338,10 @@ verified versus unverified.
 
 - **"API key is not set"** — export the variable shown by `nimcode config`
   (`NVIDIA_API_KEY` by default). Keys in the config file are rejected.
-- **"provider returned HTTP 400 … tools"** — the endpoint does not support tool
-  calling; NimCode retries without tools automatically.
+- **"provider returned HTTP 400 …"** — the error includes an actionable hint;
+  check the model name and parameters, and for context-length errors run
+  `/compact` or lower `context_budget`. 401 means a missing/invalid key, 429 is
+  rate limiting, 5xx is a provider outage.
 - **TUI looks garbled** — use a UTF-8 terminal with 256-color or truecolor
   support, or `/theme mono`.
 - **Commands time out** — raise `shell_timeout` or use a faster command;

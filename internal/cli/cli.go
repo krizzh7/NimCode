@@ -82,7 +82,7 @@ func newRoot() *cobra.Command {
 	pf.StringVar(&fl.logLevel, "log-level", "", "log level: debug, info, warn, error")
 	pf.IntVar(&fl.maxSteps, "max-steps", 0, "maximum agent steps per task")
 
-	root.AddCommand(newRun(), newTeam(), newReviewCmd(), newVerifyCmd(), newMemoryCmd(), newBenchmarkCmd(), newInit(), newConfigCmd(), newDoctor(), newSessions(), newVersion())
+	root.AddCommand(newRun(), newTeam(), newReviewCmd(), newVerifyCmd(), newMemoryCmd(), newBenchmarkCmd(), newCompareCmd(), newDepsCmd(), newInit(), newConfigCmd(), newDoctor(), newSessions(), newVersion())
 	return root
 }
 
@@ -405,6 +405,81 @@ func newBenchmarkCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&modelSuite, "model", false, "run the real-model suite (requires an API key)")
 	cmd.Flags().BoolVar(&noSave, "no-save", false, "do not persist the result")
 	return cmd
+}
+
+func newCompareCmd() *cobra.Command {
+	var models string
+	cmd := &cobra.Command{
+		Use:   "compare <prompt>",
+		Short: "Compare models on the same prompt",
+		Long:  "Ask the same prompt of several models with tools disabled and show each answer with latency and token usage.",
+		Args:  cobra.MinimumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, err := resolveConfig(cmd)
+			if err != nil {
+				return err
+			}
+			setupLogging(cfg)
+			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			a, err := app.New(ctx, cfg, permissions.PolicyApprover{Auto: false})
+			if err != nil {
+				return err
+			}
+			defer a.Close()
+			var list []string
+			if strings.TrimSpace(models) != "" {
+				for _, m := range strings.Split(models, ",") {
+					if m = strings.TrimSpace(m); m != "" {
+						list = append(list, m)
+					}
+				}
+			} else {
+				list = a.ComparisonModels(3)
+			}
+			results := a.Compare(ctx, strings.Join(args, " "), list)
+			if len(results) == 0 {
+				return errors.New("no models to compare")
+			}
+			for _, r := range results {
+				fmt.Fprintf(cmd.OutOrStdout(), "\n=== %s ===\n", r.Model)
+				if r.Err != nil {
+					fmt.Fprintf(cmd.OutOrStdout(), "FAILED: %v\n", r.Err)
+					continue
+				}
+				fmt.Fprintln(cmd.OutOrStdout(), strings.TrimRight(r.Text, "\n"))
+				fmt.Fprintf(cmd.OutOrStdout(), "(%s, ttft %s, %d in / %d out)\n",
+					r.Duration.Round(time.Millisecond), r.TTFT.Round(time.Millisecond), r.TokensIn, r.TokensOut)
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&models, "models", "", "comma-separated model list (default: current plus configured)")
+	return cmd
+}
+
+func newDepsCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "deps [file]",
+		Short: "Show dependency graph, impact, and related tests",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, err := resolveConfig(cmd)
+			if err != nil {
+				return err
+			}
+			a, err := app.New(context.Background(), cfg, permissions.PolicyApprover{Auto: false})
+			if err != nil {
+				return err
+			}
+			defer a.Close()
+			target := ""
+			if len(args) > 0 {
+				target = args[0]
+			}
+			fmt.Fprintln(cmd.OutOrStdout(), a.DependencyReport(target))
+			return nil
+		},
+	}
 }
 
 func newInit() *cobra.Command {

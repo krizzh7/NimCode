@@ -42,6 +42,9 @@ func (i *Index) resolveImport(from, imp string) []string {
 		base = path.Clean(base)
 		var out []string
 		for _, f := range i.Files {
+			if f.Rel == from {
+				continue
+			}
 			if f.Rel == base || strings.HasPrefix(f.Rel, base+"/") {
 				out = append(out, f.Rel)
 			}
@@ -50,18 +53,32 @@ func (i *Index) resolveImport(from, imp string) []string {
 	}
 	var out []string
 	for _, f := range i.Files {
+		if f.IsTest || f.Rel == from {
+			// Test files are not part of a package's importable API, and a
+			// file never imports itself.
+			continue
+		}
 		dir := path.Dir(f.Rel)
 		stem := strings.TrimSuffix(path.Base(f.Rel), path.Ext(f.Rel))
-		switch {
-		case dir != "." && strings.HasSuffix(imp, "/"+path.Base(dir)):
+		// Directory/package matches apply to every language.
+		if dir != "." && (strings.HasSuffix(imp, "/"+path.Base(dir)) || strings.HasSuffix(imp, "/"+dir)) {
 			out = append(out, f.Rel)
-		case dir != "." && strings.HasSuffix(imp, "/"+dir):
-			out = append(out, f.Rel)
-		case stem != "" && strings.HasSuffix(imp, "/"+stem):
+			continue
+		}
+		// Stem matches only make sense for file-based imports.
+		if stem != "" && stemLang(f.Lang) && strings.HasSuffix(imp, "/"+stem) {
 			out = append(out, f.Rel)
 		}
 	}
 	return dedupe(out, 100)
+}
+
+func stemLang(lang string) bool {
+	switch lang {
+	case "javascript", "typescript", "tsx", "jsx", "python", "vue", "svelte":
+		return true
+	}
+	return false
 }
 
 // DependencyGraph returns a copy of the resolved import graph.
@@ -159,19 +176,28 @@ func (i *Index) Boundaries() []Boundary {
 	for _, cyc := range i.findCycles() {
 		out = append(out, Boundary{Kind: "import-cycle", Detail: strings.Join(cyc, " → "), Files: cyc})
 	}
-	for target, importers := range i.reverse {
-		if !isTestPath(target) {
+	for _, f := range i.Files {
+		if f.IsTest {
 			continue
 		}
-		var prod []string
-		for _, imp := range importers {
-			if !isTestPath(imp) {
-				prod = append(prod, imp)
+		for _, imp := range f.Imports {
+			base := path.Base(imp)
+			var dirFiles []string
+			allTests := true
+			for _, g := range i.Files {
+				if path.Base(path.Dir(g.Rel)) != base {
+					continue
+				}
+				dirFiles = append(dirFiles, g.Rel)
+				if !g.IsTest {
+					allTests = false
+				}
 			}
-		}
-		if len(prod) > 0 {
-			sort.Strings(prod)
-			out = append(out, Boundary{Kind: "test-imported-by-production", Detail: target, Files: prod})
+			if len(dirFiles) > 0 && allTests {
+				files := append([]string{f.Rel}, dirFiles...)
+				sort.Strings(files)
+				out = append(out, Boundary{Kind: "test-imported-by-production", Detail: imp, Files: files})
+			}
 		}
 	}
 	for target, importers := range i.reverse {
@@ -254,11 +280,4 @@ func cycleKey(cyc []string) string {
 	}
 	rot := append(append([]string(nil), cyc[best:]...), cyc[:best]...)
 	return strings.Join(rot, ">")
-}
-
-func isTestPath(rel string) bool {
-	base := path.Base(rel)
-	return strings.HasSuffix(base, "_test.go") || strings.Contains(base, ".test.") ||
-		strings.Contains(base, ".spec.") || strings.HasPrefix(base, "test_") ||
-		strings.Contains(rel, "/tests/") || strings.HasPrefix(rel, "tests/")
 }

@@ -48,7 +48,28 @@ No optimization was claimed without these numbers.
 - Authenticated NVIDIA generation (no API key).
 - Model benchmark suite against a live model (no key); its failure path is tested.
 - The 60 FPS claim for arbitrarily long conversations (measured only as above).
-- Model-comparison UI (not implemented).
+
+## Follow-up completion
+
+After the three 3.0 commits, a final hardening pass closed the remaining gaps:
+
+- **Model comparison** (`/compare`, `nimcode compare`): the same prompt runs
+  against the current and configured models sequentially, read-only with tools
+  disabled, in isolated history; the main conversation, mode, model, and tool
+  settings are restored afterwards. Latency, TTFT, token usage, and failures
+  are reported per model. Covered by app and TUI tests.
+- **Provider failure diagnostics:** HTTP 400/401/403/404/408/413/429/5xx and
+  context-length errors now carry actionable hints without exposing
+  credentials. Tested for each class.
+- **Architecture explorer** (`/deps`, `nimcode deps`): graph summary,
+  per-file imports, direct dependents, transitive impact, related tests, and
+  boundaries. Exercising it exposed and fixed two resolver defects (test files
+  treated as importable package members; stem matching creating self-import
+  cycles). The repository graph now reports 0 cycles and 0 false
+  test-imported-by-production boundaries.
+- **Skipped-test reporting** in verification reports, with tests.
+- Model comparison is no longer unimplemented; the remaining unverified items
+  all require external credentials or infrastructure.
 
 ## Backward compatibility
 

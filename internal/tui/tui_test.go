@@ -535,3 +535,28 @@ func TestBenchmarkResultPanel(t *testing.T) {
 		t.Fatal("still marked as running")
 	}
 }
+
+func TestComparePanel(t *testing.T) {
+	m, _ := testModel(t)
+	results := []app.CompareResult{
+		{Model: "model-a", Text: "answer from a", Duration: 10 * time.Millisecond, TTFT: 3 * time.Millisecond, TokensIn: 5, TokensOut: 9},
+		{Model: "model-b", Err: errors.New("provider is down")},
+	}
+	m, _ = step(t, m, compareMsg{prompt: "which is better?", results: results})
+	last := m.items[len(m.items)-1]
+	if last.kind != "compare" || len(last.compares) != 2 {
+		t.Fatalf("compare item: %+v", last)
+	}
+	v := m.View()
+	for _, want := range []string{"Model comparison", "model-a", "model-b", "provider is down"} {
+		if !strings.Contains(v, want) {
+			t.Fatalf("view missing %q", want)
+		}
+	}
+	if last.compares[0].Text != "answer from a" {
+		t.Fatalf("comparison text lost: %+v", last.compares[0])
+	}
+	if m.comparing || m.state != "idle" {
+		t.Fatalf("state: comparing=%v state=%s", m.comparing, m.state)
+	}
+}

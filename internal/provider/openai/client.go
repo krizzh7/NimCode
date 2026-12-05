@@ -28,12 +28,49 @@ type APIError struct {
 	Body   string
 }
 
+// Hint returns an actionable explanation for common provider failures.
+// It never includes credentials.
+func (e *APIError) Hint() string {
+	low := strings.ToLower(e.Body)
+	switch {
+	case strings.Contains(low, "context_length_exceeded"),
+		strings.Contains(low, "maximum context length"),
+		strings.Contains(low, "context window"),
+		strings.Contains(low, "too many tokens"):
+		return "the request exceeds the model's context window; run /compact or lower context_budget"
+	}
+	switch e.Status {
+	case http.StatusBadRequest:
+		return "the provider rejected the request; check the model name and parameters"
+	case http.StatusUnauthorized:
+		return "authentication failed; check the API key environment variable"
+	case http.StatusForbidden:
+		return "access denied for this model or account"
+	case http.StatusNotFound:
+		return "model or endpoint not found; check the model name and base_url"
+	case http.StatusRequestTimeout:
+		return "the provider timed out; retry the request"
+	case http.StatusRequestEntityTooLarge:
+		return "the request is too large; compact the conversation or reduce context_budget"
+	case http.StatusTooManyRequests:
+		return "rate limited; wait and retry"
+	}
+	if e.Status >= 500 {
+		return "provider server error; retry later"
+	}
+	return ""
+}
+
 func (e *APIError) Error() string {
 	body := e.Body
 	if len(body) > 300 {
 		body = body[:300]
 	}
-	return fmt.Sprintf("provider returned HTTP %d: %s", e.Status, strings.TrimSpace(body))
+	msg := fmt.Sprintf("provider returned HTTP %d: %s", e.Status, strings.TrimSpace(body))
+	if hint := e.Hint(); hint != "" {
+		msg += " (" + hint + ")"
+	}
+	return msg
 }
 
 // Options configures the shared OpenAI-compatible client.

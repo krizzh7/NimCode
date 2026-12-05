@@ -104,6 +104,7 @@ type Result struct {
 	Failures []Failure
 	Passed   bool
 	TimedOut bool
+	Skipped  int
 	Reason   string
 }
 
@@ -129,6 +130,7 @@ func Run(ctx context.Context, shell *sandbox.Runner, p Plan) Result {
 		TimedOut: res.TimedOut,
 	}
 	r.Failures = Parse(p.Framework, out)
+	r.Skipped = countSkipped(p.Framework, out)
 	r.Passed = res.ExitCode == 0 && !res.TimedOut && !res.Cancelled && !looksFailed(p.Framework, out)
 	switch {
 	case res.TimedOut:
@@ -137,6 +139,33 @@ func Run(ctx context.Context, shell *sandbox.Runner, p Plan) Result {
 		r.Reason = fmt.Sprintf("exit code %d", res.ExitCode)
 	}
 	return r
+}
+
+var skippedSummary = regexp.MustCompile(`(\d+)\s+skipped`)
+
+// countSkipped reports tests the runner marked as skipped. It is separate from
+// failures because a skipped test does not fail the suite.
+func countSkipped(fw Framework, output string) int {
+	n := 0
+	for _, line := range strings.Split(output, "\n") {
+		l := strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(l, "--- SKIP:"):
+			n++
+		case strings.HasPrefix(l, "SKIPPED"):
+			n++
+		case strings.HasPrefix(l, "test ") && strings.HasSuffix(l, "ignored"):
+			n++
+		}
+	}
+	if fw == FrameworkPytest || fw == FrameworkUnknown {
+		if mm := skippedSummary.FindStringSubmatch(output); mm != nil {
+			if v, err := strconv.Atoi(mm[1]); err == nil && v > n {
+				n = v
+			}
+		}
+	}
+	return n
 }
 
 func looksFailed(fw Framework, output string) bool {
@@ -349,6 +378,9 @@ func (r Report) Render() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Verification: %s\n", r.Plan.Command)
 	fmt.Fprintf(&b, "  executed: %v  passed: %v  exit: %d  duration: %s\n", r.Final.Executed, r.Final.Passed, r.Final.ExitCode, r.Final.Duration.Round(time.Millisecond))
+	if r.Final.Skipped > 0 {
+		fmt.Fprintf(&b, "  skipped tests: %d\n", r.Final.Skipped)
+	}
 	if len(r.Plan.RelatedTests) > 0 {
 		fmt.Fprintf(&b, "  related tests: %s\n", strings.Join(r.Plan.RelatedTests, ", "))
 	}

@@ -36,6 +36,27 @@ func reviewCmd(a *app.App) tea.Cmd {
 	}
 }
 
+// compareMsg carries a completed model comparison.
+type compareMsg struct {
+	results []app.CompareResult
+	prompt  string
+	err     error
+}
+
+// compareCmd runs the same prompt against several models off the UI
+// goroutine. It is read-only and restores the main conversation afterwards.
+func compareCmd(a *app.App, prompt string) tea.Cmd {
+	return func() tea.Msg {
+		models := a.ComparisonModels(3)
+		if len(models) == 0 {
+			return compareMsg{err: fmt.Errorf("no models configured")}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+		return compareMsg{results: a.Compare(ctx, prompt, models), prompt: prompt}
+	}
+}
+
 // benchMsg carries a completed benchmark run.
 type benchMsg struct {
 	result bench.Result
@@ -154,6 +175,13 @@ func (m *Model) executeSlash(raw string) tea.Cmd {
 	case "map":
 		m.notice(m.app.MapText())
 
+	case "deps":
+		target := ""
+		if len(cmd.Args) > 0 {
+			target = cmd.Args[0]
+		}
+		m.notice(m.app.DependencyReport(target))
+
 	case "diff":
 		ctx, cancel := m.bg()
 		defer cancel()
@@ -258,6 +286,22 @@ func (m *Model) executeSlash(raw string) tea.Cmd {
 		default:
 			m.errored("usage: /benchmark [run|model|history]")
 		}
+
+	case "compare":
+		prompt := strings.Join(cmd.Args, " ")
+		if strings.TrimSpace(prompt) == "" {
+			m.errored("usage: /compare <prompt>")
+			return nil
+		}
+		if m.comparing || m.streaming {
+			m.errored("a model run is already active")
+			return nil
+		}
+		m.comparing = true
+		m.state = "comparing"
+		m.items = append(m.items, chatItem{kind: "user", text: "/compare " + prompt, at: time.Now()})
+		m.renderItems()
+		return compareCmd(m.app, prompt)
 
 	case "team":
 		task := strings.Join(cmd.Args, " ")

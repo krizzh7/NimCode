@@ -24,11 +24,12 @@ import (
 )
 
 type chatItem struct {
-	kind     string // user, assistant, notice, error, tool, review
+	kind     string // user, assistant, notice, error, tool, review, verify, compare
 	text     string
 	call     *tools.Call
 	outcome  *tools.Outcome
 	report   *review.Report
+	compares []app.CompareResult
 	state    string
 	expanded bool
 	at       time.Time
@@ -86,6 +87,7 @@ type Model struct {
 	selectedTool    int
 	verifying       bool
 	benchmarking    bool
+	comparing       bool
 	memoryConfirmed int
 	memoryProposed  int
 }
@@ -270,6 +272,19 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.renderItems()
 			m.vp.GotoBottom()
 		}
+		return m, nil
+
+	case compareMsg:
+		m.comparing = false
+		m.state = "idle"
+		if msg.err != nil {
+			m.errored(msg.err.Error())
+			return m, nil
+		}
+		m.items = append(m.items, chatItem{kind: "compare", text: msg.prompt, compares: msg.results, at: time.Now()})
+		m.activityAdd(fmt.Sprintf("compare: %d model(s)", len(msg.results)))
+		m.renderItems()
+		m.vp.GotoBottom()
 		return m, nil
 
 	case approvalMsg:
@@ -982,8 +997,35 @@ func (m *Model) renderItem(i int) string {
 		return m.renderReview(it, w)
 	case "verify":
 		return m.styles.ToolCard.Width(w - 4).Render(it.text)
+	case "compare":
+		return m.renderComparison(it, w)
 	}
 	return it.text
+}
+
+func (m *Model) renderComparison(it chatItem, width int) string {
+	var b strings.Builder
+	b.WriteString(m.styles.Accent.Bold(true).Render("Model comparison") + " " + m.styles.Muted.Render(truncate(it.text, width-20)) + "\n")
+	for _, r := range it.compares {
+		head := m.styles.ToolName.Render(r.Model)
+		if r.Err != nil {
+			b.WriteString("\n" + head + " " + m.styles.ToolFail.Render("failed") + "\n")
+			b.WriteString(m.styles.ToolFail.Width(width-6).Render("  "+r.Err.Error()) + "\n")
+			continue
+		}
+		meta := fmt.Sprintf("%s · ttft %s · %d in / %d out · %d tool call(s)",
+			r.Duration.Round(time.Millisecond), r.TTFT.Round(time.Millisecond), r.TokensIn, r.TokensOut, r.ToolCalls)
+		b.WriteString("\n" + head + " " + m.styles.ToolMeta.Render(meta) + "\n")
+		body := renderMarkdown(r.Text, width-6, m.theme.Glamour)
+		if strings.TrimSpace(body) == "" {
+			body = m.styles.Muted.Render("(empty response)")
+		}
+		b.WriteString(body + "\n")
+	}
+	if len(it.compares) == 0 {
+		b.WriteString(m.styles.Muted.Render("no results") + "\n")
+	}
+	return m.styles.Palette.Width(width - 4).Render(strings.TrimRight(b.String(), "\n"))
 }
 
 func (m *Model) renderReview(it chatItem, width int) string {

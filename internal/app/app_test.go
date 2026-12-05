@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -298,5 +299,83 @@ func TestRecoveryAfterFailedTask(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(cfg.Workspace, "made.txt")); !os.IsNotExist(err) {
 		t.Fatal("file was not removed")
+	}
+}
+
+func TestCompareModels(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Model string `json:"model"`
+		}
+		json.NewDecoder(r.Body).Decode(&body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":\"answer from %s\"},\"finish_reason\":\"stop\"}]}\n\n", body.Model)
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+	cfg := testConfig(t, srv.URL)
+	cfg.Models = []string{"model-b", "model-c"}
+	a, err := New(context.Background(), cfg, permissions.PolicyApprover{Auto: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	histBefore := len(a.Agent.History())
+	modeBefore := a.Agent.GetMode()
+	results := a.Compare(context.Background(), "compare this prompt", nil)
+	if len(results) != 3 {
+		t.Fatalf("results: %d", len(results))
+	}
+	if results[0].Model != cfg.Model || results[1].Model != "model-b" || results[2].Model != "model-c" {
+		t.Fatalf("models: %+v", results)
+	}
+	for _, r := range results {
+		if r.Err != nil || !strings.Contains(r.Text, r.Model) {
+			t.Fatalf("bad result: %+v", r)
+		}
+		if r.Duration <= 0 {
+			t.Fatalf("no duration recorded: %+v", r)
+		}
+	}
+	if len(a.Agent.History()) != histBefore || a.Agent.GetMode() != modeBefore {
+		t.Fatal("main conversation state was not restored")
+	}
+	if a.Provider.Model() != cfg.Model || a.Agent.DisableTools {
+		t.Fatal("provider or tool settings were not restored")
+	}
+}
+
+func TestCompareRecordsFailures(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Model string `json:"model"`
+		}
+		json.NewDecoder(r.Body).Decode(&body)
+		if body.Model == "model-b" {
+			w.WriteHeader(http.StatusBadRequest)
+			fmt.Fprint(w, `{"error":{"message":"model is not available"}}`)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+	cfg := testConfig(t, srv.URL)
+	cfg.Models = []string{"model-b"}
+	a, err := New(context.Background(), cfg, permissions.PolicyApprover{Auto: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	results := a.Compare(context.Background(), "prompt", nil)
+	if len(results) != 2 {
+		t.Fatalf("results: %d", len(results))
+	}
+	if results[0].Err != nil {
+		t.Fatalf("first model failed: %+v", results[0])
+	}
+	if results[1].Err == nil || results[1].Text != "" {
+		t.Fatalf("failure was not recorded honestly: %+v", results[1])
 	}
 }
