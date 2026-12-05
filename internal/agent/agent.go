@@ -267,9 +267,7 @@ func (a *Agent) Run(ctx context.Context, prompt string, em func(Event)) error {
 		return errors.New("empty prompt")
 	}
 	maxSteps := a.MaxSteps
-	if maxSteps <= 0 {
-		maxSteps = 20
-	}
+	unlimited := maxSteps <= 0
 	a.append(conv.Message{Role: conv.RoleUser, Content: prompt})
 
 	if n := a.autoCompact(); n > 0 {
@@ -286,7 +284,7 @@ func (a *Agent) Run(ctx context.Context, prompt string, em func(Event)) error {
 	}
 
 	seenCalls := map[string]bool{}
-	for step := 0; step < maxSteps; step++ {
+	for step := 0; unlimited || step < maxSteps; step++ {
 		if err := ctx.Err(); err != nil {
 			emitState(em, StateCancelled)
 			emit(em, Event{Kind: EventDone, State: StateCancelled, Err: err})
