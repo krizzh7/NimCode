@@ -20,6 +20,7 @@ import (
 	"github.com/nimcode/nimcode/internal/metrics"
 	"github.com/nimcode/nimcode/internal/orchestra"
 	"github.com/nimcode/nimcode/internal/permissions"
+	"github.com/nimcode/nimcode/internal/project"
 	"github.com/nimcode/nimcode/internal/provider"
 	"github.com/nimcode/nimcode/internal/provider/openai"
 	"github.com/nimcode/nimcode/internal/recovery"
@@ -133,6 +134,9 @@ func New(ctx context.Context, cfg *config.Config, approver permissions.Approver)
 		shell.ScrubEnv = []string{cfg.APIKeyEnv}
 	}
 	a.Agent = agent.New(prov, a.Exec, agent.ModeAgent, ws.Root)
+	if text, name, err := project.Load(ws.Root); err == nil && text != "" {
+		a.Agent.ProjectInstructions = "Project instructions (" + name + "):\n" + text
+	}
 	a.Agent.MaxSteps = cfg.MaxSteps
 	a.Agent.HistoryBudget = cfg.HistoryBudget
 	a.Agent.Context = a.Context
@@ -348,6 +352,18 @@ func (a *App) takeSkillPrompt() string {
 	}
 	p, _ := a.Skills.Prompt(name)
 	return p
+}
+
+// InitProjectFile creates NIMCODE.md and loads it into the agent.
+func (a *App) InitProjectFile() (string, error) {
+	p, err := project.WriteTemplate(a.WS.Root)
+	if err != nil {
+		return "", err
+	}
+	if text, name, err := project.Load(a.WS.Root); err == nil && text != "" {
+		a.Agent.ProjectInstructions = "Project instructions (" + name + "):\n" + text
+	}
+	return p, nil
 }
 
 // injectMemory loads human-confirmed project memory into the agent prompt.
