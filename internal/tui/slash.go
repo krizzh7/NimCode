@@ -472,6 +472,24 @@ func (m *Model) executeSlash(raw string) tea.Cmd {
 			} else {
 				m.notice("MCP server " + cmd.Args[1] + " connected and saved")
 			}
+		case "auth":
+			if len(cmd.Args) < 2 {
+				m.errored("usage: /mcp auth <name>")
+				return nil
+			}
+			name := cmd.Args[1]
+			ch := make(chan tea.Msg, 4)
+			m.authCh = ch
+			a := m.app
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+				defer cancel()
+				err := a.AuthorizeMCPServer(ctx, name, func(u string) { ch <- mcpAuthURLMsg(u) })
+				ch <- mcpAuthDoneMsg{name: name, err: err}
+				close(ch)
+			}()
+			return waitAuthMsg(ch)
+
 		case "remove":
 			if len(cmd.Args) < 2 {
 				m.errored("usage: /mcp remove <name>")
@@ -483,7 +501,7 @@ func (m *Model) executeSlash(raw string) tea.Cmd {
 				m.notice("MCP server " + cmd.Args[1] + " removed")
 			}
 		default:
-			m.errored("usage: /mcp [list|add <name> <command> [args...]|remove <name>]")
+			m.errored("usage: /mcp [list|add <name> <command> [args...]|auth <name>|remove <name>]")
 		}
 
 	case "resume":
@@ -1010,4 +1028,21 @@ Permissions
   In Docker mode shell commands run in a disposable container that mounts
   only the workspace; otherwise they run on the host, unsandboxed.`)
 	m.notice(b.String())
+}
+
+type mcpAuthURLMsg string
+
+type mcpAuthDoneMsg struct {
+	name string
+	err  error
+}
+
+func waitAuthMsg(ch chan tea.Msg) tea.Cmd {
+	return func() tea.Msg {
+		msg, ok := <-ch
+		if !ok {
+			return mcpAuthDoneMsg{}
+		}
+		return msg
+	}
 }

@@ -127,12 +127,14 @@ func AuthorizationURL(meta *AuthServerMetadata, clientID, redirectURI, resource 
 
 // Token is an OAuth token response.
 type Token struct {
-	AccessToken  string    `json:"access_token"`
-	RefreshToken string    `json:"refresh_token,omitempty"`
-	TokenType    string    `json:"token_type,omitempty"`
-	ExpiresIn    int       `json:"expires_in,omitempty"`
-	Scope        string    `json:"scope,omitempty"`
-	ExpiresAt    time.Time `json:"expires_at,omitempty"`
+	AccessToken   string    `json:"access_token"`
+	RefreshToken  string    `json:"refresh_token,omitempty"`
+	TokenType     string    `json:"token_type,omitempty"`
+	ExpiresIn     int       `json:"expires_in,omitempty"`
+	Scope         string    `json:"scope,omitempty"`
+	ExpiresAt     time.Time `json:"expires_at,omitempty"`
+	TokenEndpoint string    `json:"token_endpoint,omitempty"`
+	ClientID      string    `json:"client_id,omitempty"`
 }
 
 // Expired reports whether the token is expired or about to expire.
@@ -173,6 +175,56 @@ func tokenRequest(ctx context.Context, client *http.Client, endpoint string, for
 		tok.ExpiresAt = time.Now().Add(time.Duration(tok.ExpiresIn) * time.Second).UTC()
 	}
 	return tok, nil
+}
+
+// RegisterClient performs OAuth dynamic client registration and returns the
+// issued client id.
+func RegisterClient(ctx context.Context, client *http.Client, meta *AuthServerMetadata, redirectURI string, scopes []string) (string, error) {
+	if meta == nil || meta.RegistrationEndpoint == "" {
+		return "", fmt.Errorf("authorization server does not support dynamic registration")
+	}
+	payload := map[string]any{
+		"client_name":                "NimCode",
+		"redirect_uris":              []string{redirectURI},
+		"grant_types":                []string{"authorization_code", "refresh_token"},
+		"response_types":             []string{"code"},
+		"token_endpoint_auth_method": "none",
+	}
+	if len(scopes) > 0 {
+		payload["scope"] = strings.Join(scopes, " ")
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return "", err
+	}
+	if client == nil {
+		client = &http.Client{Timeout: 15 * time.Second}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, meta.RegistrationEndpoint, strings.NewReader(string(body)))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
+		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return "", fmt.Errorf("client registration: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(detail)))
+	}
+	var out struct {
+		ClientID string `json:"client_id"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out); err != nil {
+		return "", err
+	}
+	if out.ClientID == "" {
+		return "", fmt.Errorf("registration response contained no client_id")
+	}
+	return out.ClientID, nil
 }
 
 // ExchangeCode trades an authorization code for tokens.

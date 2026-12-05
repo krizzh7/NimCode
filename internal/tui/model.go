@@ -94,6 +94,7 @@ type Model struct {
 	memoryConfirmed int
 	memoryProposed  int
 
+	authCh   chan tea.Msg
 	hotspots []hotspot
 	hoverID  string
 	panel    string
@@ -285,6 +286,19 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.memoryConfirmed = msg.confirmed
 			m.memoryProposed = msg.proposed
 		}
+		return m, nil
+
+	case mcpAuthURLMsg:
+		m.notice("Open this URL to authorize MCP access:\n" + string(msg))
+		return m, waitAuthMsg(m.authCh)
+
+	case mcpAuthDoneMsg:
+		if msg.err != nil {
+			m.errored("MCP authorization: " + msg.err.Error())
+		} else if msg.name != "" {
+			m.notice("MCP server " + msg.name + " authorized")
+		}
+		m.authCh = nil
 		return m, nil
 
 	case benchMsg:

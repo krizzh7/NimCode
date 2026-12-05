@@ -233,3 +233,27 @@ func TestAuthorizeCancellation(t *testing.T) {
 		t.Fatalf("err: %v", err)
 	}
 }
+
+func TestRegisterClient(t *testing.T) {
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewDecoder(r.Body).Decode(&got)
+		w.WriteHeader(http.StatusCreated)
+		json.NewEncoder(w).Encode(map[string]any{"client_id": "reg-123"})
+	}))
+	defer srv.Close()
+	id, err := RegisterClient(context.Background(), srv.Client(), &AuthServerMetadata{RegistrationEndpoint: srv.URL}, "http://127.0.0.1:9/cb", []string{"mcp:read"})
+	if err != nil || id != "reg-123" {
+		t.Fatalf("id=%q err=%v", id, err)
+	}
+	if got["client_name"] != "NimCode" {
+		t.Fatalf("payload: %+v", got)
+	}
+	uris, _ := got["redirect_uris"].([]any)
+	if len(uris) != 1 || uris[0] != "http://127.0.0.1:9/cb" {
+		t.Fatalf("redirect uris: %+v", got["redirect_uris"])
+	}
+	if _, err := RegisterClient(context.Background(), nil, &AuthServerMetadata{}, "http://x", nil); err == nil {
+		t.Fatal("missing registration endpoint accepted")
+	}
+}

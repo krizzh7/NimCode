@@ -115,8 +115,8 @@ func (a *App) startMCPServer(ctx context.Context, name, command string, args []s
 		cmd    *exec.Cmd
 	)
 	if strings.TrimSpace(serverURL) != "" {
-		token := ""
-		if tokenEnv != "" {
+		token := a.mcpToken(name).AccessToken
+		if token == "" && tokenEnv != "" {
 			token = os.Getenv(tokenEnv)
 		}
 		client = mcp.New(&mcp.HTTPTransport{URL: serverURL, Token: token})
@@ -260,4 +260,66 @@ func mcpToolName(server, tool string) string {
 		out = out[:64]
 	}
 	return out
+}
+
+// mcpTokens opens the per-user MCP token store.
+func (a *App) mcpTokens() (*mcp.TokenStore, error) {
+	return mcp.OpenTokenStore(filepath.Join(a.Cfg.DataDir(), "mcp-tokens.json"))
+}
+
+// mcpToken returns a usable token, refreshing it when expired.
+func (a *App) mcpToken(name string) mcp.Token {
+	store, err := a.mcpTokens()
+	if err != nil {
+		return mcp.Token{}
+	}
+	tok, ok := store.Get(name)
+	if !ok {
+		return mcp.Token{}
+	}
+	if tok.AccessToken != "" && tok.Expired(time.Now()) && tok.RefreshToken != "" && tok.TokenEndpoint != "" {
+		meta := &mcp.AuthServerMetadata{TokenEndpoint: tok.TokenEndpoint}
+		if refreshed, rerr := mcp.Refresh(context.Background(), nil, meta, tok.ClientID, tok.RefreshToken, ""); rerr == nil {
+			refreshed.TokenEndpoint = tok.TokenEndpoint
+			refreshed.ClientID = tok.ClientID
+			if refreshed.RefreshToken == "" {
+				refreshed.RefreshToken = tok.RefreshToken
+			}
+			_ = store.Put(name, refreshed)
+			return refreshed
+		}
+	}
+	return tok
+}
+
+// AuthorizeMCPServer runs the OAuth flow for a registered HTTP MCP server and
+// saves the token. onURL receives the authorization URL to open.
+func (a *App) AuthorizeMCPServer(ctx context.Context, name string, onURL func(string)) error {
+	reg := a.loadMCPRegistry()
+	entry, ok := reg[name]
+	if !ok || strings.TrimSpace(entry.URL) == "" {
+		return fmt.Errorf("MCP server %q is not a registered HTTP server", name)
+	}
+	rm, err := mcp.DiscoverResource(ctx, nil, entry.URL)
+	if err != nil {
+		return fmt.Errorf("resource discovery: %w", err)
+	}
+	if len(rm.AuthorizationServers) == 0 {
+		return fmt.Errorf("server advertises no authorization server")
+	}
+	meta, err := mcp.DiscoverAuthServer(ctx, nil, rm.AuthorizationServers[0])
+	if err != nil {
+		return fmt.Errorf("authorization discovery: %w", err)
+	}
+	tok, err := mcp.Authorize(ctx, meta, mcp.AuthorizeOptions{
+		Scopes: rm.ScopesSupported, Resource: entry.URL, OnURL: onURL,
+	})
+	if err != nil {
+		return err
+	}
+	store, err := a.mcpTokens()
+	if err != nil {
+		return err
+	}
+	return store.Put(name, tok)
 }

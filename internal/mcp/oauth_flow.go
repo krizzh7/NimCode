@@ -35,9 +35,6 @@ func Authorize(ctx context.Context, meta *AuthServerMetadata, opts AuthorizeOpti
 	if opts.OnURL == nil {
 		return zero, fmt.Errorf("OnURL is required to present the authorization URL")
 	}
-	if opts.ClientID == "" {
-		return zero, fmt.Errorf("client id is required")
-	}
 	if opts.Timeout <= 0 {
 		opts.Timeout = 5 * time.Minute
 	}
@@ -56,7 +53,19 @@ func Authorize(ctx context.Context, meta *AuthServerMetadata, opts AuthorizeOpti
 		return zero, err
 	}
 	redirectURI := "http://" + listener.Addr().String() + "/callback"
-	authURL, err := AuthorizationURL(meta, opts.ClientID, redirectURI, opts.Resource, pkce, state, opts.Scopes)
+	clientID := opts.ClientID
+	if clientID == "" {
+		if meta == nil || meta.RegistrationEndpoint == "" {
+			listener.Close()
+			return zero, fmt.Errorf("client id is required (the server does not support dynamic registration)")
+		}
+		clientID, err = RegisterClient(ctx, opts.HTTPClient, meta, redirectURI, opts.Scopes)
+		if err != nil {
+			listener.Close()
+			return zero, err
+		}
+	}
+	authURL, err := AuthorizationURL(meta, clientID, redirectURI, opts.Resource, pkce, state, opts.Scopes)
 	if err != nil {
 		listener.Close()
 		return zero, err
@@ -112,6 +121,12 @@ func Authorize(ctx context.Context, meta *AuthServerMetadata, opts AuthorizeOpti
 		if res.err != nil {
 			return zero, res.err
 		}
-		return ExchangeCode(ctx, opts.HTTPClient, meta, opts.ClientID, redirectURI, res.code, pkce, opts.Resource)
+		tok, err := ExchangeCode(ctx, opts.HTTPClient, meta, clientID, redirectURI, res.code, pkce, opts.Resource)
+		if err != nil {
+			return zero, err
+		}
+		tok.TokenEndpoint = meta.TokenEndpoint
+		tok.ClientID = clientID
+		return tok, nil
 	}
 }
