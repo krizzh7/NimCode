@@ -54,11 +54,34 @@ type Index struct {
 	Duration       time.Duration
 	TotalBytes     int64
 	Skipped        int
+	Reused         int
+
+	symbols  map[string][]string
+	imported map[string][]string
 }
 
 // Build indexes root. exclude lists directory or file names skipped at any
 // depth. .gitignore files are honored.
 func Build(root string, exclude []string) (*Index, error) {
+	return build(root, exclude, nil)
+}
+
+// BuildCached indexes root, reusing unchanged entries from a JSON cache at
+// cachePath and writing the refreshed cache back. A missing or corrupt cache
+// is ignored and a full build is performed.
+func BuildCached(root string, exclude []string, cachePath string) (*Index, error) {
+	c := loadCache(cachePath, root)
+	idx, err := build(root, exclude, c)
+	if err != nil {
+		return nil, err
+	}
+	if cachePath != "" {
+		_ = saveCache(cachePath, idx)
+	}
+	return idx, nil
+}
+
+func build(root string, exclude []string, cache *indexCache) (*Index, error) {
 	start := time.Now()
 	ig := newIgnore(root)
 	idx := &Index{Root: root, byRel: map[string]int{}}
