@@ -1,0 +1,169 @@
+package context
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func write(t *testing.T, root, rel, content string) {
+	t.Helper()
+	p := filepath.Join(root, rel)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBuildRespectsGitignoreAndExcludes(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "main.go", "package main\n\nfunc main() {}\n")
+	write(t, root, ".gitignore", "ignored/\n*.log\n!keep.log\n")
+	write(t, root, "ignored/bad.go", "package bad\n")
+	write(t, root, "debug.log", "noise\n")
+	write(t, root, "keep.log", "kept\n")
+	write(t, root, "node_modules/lib.js", "x\n")
+	write(t, root, "go.mod", "module example.com/x\n")
+	write(t, root, "bin.dat", "a\x00b")
+	idx, err := Build(root, []string{"node_modules"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, f := range idx.Files {
+		got[f.Rel] = true
+	}
+	if !got["main.go"] {
+		t.Fatal("main.go missing")
+	}
+	if got["ignored/bad.go"] {
+		t.Fatal("gitignored dir was indexed")
+	}
+	if got["debug.log"] {
+		t.Fatal("ignored log was indexed")
+	}
+	if !got["keep.log"] {
+		t.Fatal("negated gitignore rule was not honored")
+	}
+	if got["node_modules/lib.js"] {
+		t.Fatal("excluded dir was indexed")
+	}
+	if got["bin.dat"] {
+		t.Fatal("binary file was indexed")
+	}
+	if len(idx.BuildSystems) == 0 || idx.BuildSystems[0] != "Go modules" {
+		t.Fatalf("build systems: %v", idx.BuildSystems)
+	}
+	if len(idx.TestFrameworks) == 0 || idx.TestFrameworks[0] != "go test" {
+		t.Fatalf("test frameworks: %v", idx.TestFrameworks)
+	}
+}
+
+func TestSymbolsAndMap(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "svc/user.go", "package svc\n\nfunc LoadUser() {}\n\ntype UserStore struct{}\n")
+	write(t, root, "go.mod", "module example.com/x\n")
+	idx, err := Build(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, ok := idx.Find("svc/user.go")
+	if !ok {
+		t.Fatal("user.go missing")
+	}
+	joined := strings.Join(f.Symbols, ",")
+	if !strings.Contains(joined, "LoadUser") || !strings.Contains(joined, "UserStore") {
+		t.Fatalf("symbols: %v", f.Symbols)
+	}
+	m := idx.Map(50)
+	if !strings.Contains(m, "svc/") || !strings.Contains(m, "user.go") {
+		t.Fatalf("map:\n%s", m)
+	}
+}
+
+func TestPackPrioritizesRelevantFiles(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "auth/session.go", "package auth\n\nfunc RefreshSession() {}\n")
+	write(t, root, "billing/invoice.go", "package billing\n\nfunc Invoice() {}\n")
+	write(t, root, "README.md", "# project\n")
+	idx, err := Build(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := NewManager(idx, 2000)
+	snips, used := m.Pack("fix session refresh", nil)
+	if len(snips) == 0 || used == 0 {
+		t.Fatal("nothing packed")
+	}
+	if snips[0].Path != "auth/session.go" {
+		t.Fatalf("expected session.go first, got %v", snips)
+	}
+}
+
+func TestPackRespectsBudgetAndDedupes(t *testing.T) {
+	root := t.TempDir()
+	big := strings.Repeat("func Foo() {}\n", 5000)
+	write(t, root, "a.go", big)
+	write(t, root, "b.go", big)
+	idx, err := Build(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := NewManager(idx, 300)
+	snips, used := m.Pack("foo", nil)
+	if used > 300 {
+		t.Fatalf("budget exceeded: %d", used)
+	}
+	if len(snips) != 1 {
+		t.Fatalf("identical content should be deduplicated, got %d", len(snips))
+	}
+	if !snips[0].Truncated {
+		t.Fatal("expected truncation")
+	}
+}
+
+func TestReadCacheInvalidatesOnChange(t *testing.T) {
+	root := t.TempDir()
+	p := filepath.Join(root, "x.go")
+	if err := os.WriteFile(p, []byte("package x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	idx, err := Build(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := NewManager(idx, 1000)
+	if got, _ := m.Read("x.go"); !strings.Contains(got, "package x") {
+		t.Fatalf("read: %q", got)
+	}
+	if err := os.WriteFile(p, []byte("package y\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := m.Read("x.go"); !strings.Contains(got, "package y") {
+		t.Fatalf("cache was stale: %q", got)
+	}
+}
+
+func TestIgnoreNegationWithinDir(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "sub/.gitignore", "*.tmp\n!important.tmp\n")
+	write(t, root, "sub/a.tmp", "x\n")
+	write(t, root, "sub/important.tmp", "x\n")
+	idx, err := Build(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, f := range idx.Files {
+		seen[f.Rel] = true
+	}
+	if seen["sub/a.tmp"] {
+		t.Fatal("a.tmp should be ignored")
+	}
+	if !seen["sub/important.tmp"] {
+		t.Fatal("important.tmp should be kept")
+	}
+}
