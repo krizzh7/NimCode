@@ -81,7 +81,7 @@ a config file containing `api_key`, `token`, `password`, or `secret` is rejected
 
 ```yaml
 provider: nvidia
-model: meta/llama-3.1-70b-instruct
+model: nvidia/nemotron-3.5-lightning-30b-a3b
 base_url: https://integrate.api.nvidia.com/v1
 api_key_env: NVIDIA_API_KEY
 workspace: ""
@@ -95,7 +95,7 @@ context_budget: 12000
 log_level: info
 exclude: [.git, node_modules, vendor, dist, .nimcode]
 models:
-  - meta/llama-3.1-70b-instruct
+  - nvidia/nemotron-3.5-lightning-30b-a3b
 docker:
   enabled: false
   image: debian:bookworm-slim

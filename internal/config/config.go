@@ -24,7 +24,7 @@ type Preset struct {
 // OpenAI-compatible chat completions API through one client.
 var Presets = map[string]Preset{
 	"nvidia": {
-		Model:   "meta/llama-3.1-70b-instruct",
+		Model:   "nvidia/nemotron-3.5-lightning-30b-a3b",
 		BaseURL: "https://integrate.api.nvidia.com/v1",
 		KeyEnv:  "NVIDIA_API_KEY",
 	},
@@ -543,7 +543,7 @@ func ExampleYAML() string {
 # Set NVIDIA_API_KEY (or the variable named by api_key_env) in the environment.
 
 provider: nvidia
-model: meta/llama-3.1-70b-instruct
+model: nvidia/nemotron-3.5-lightning-30b-a3b
 base_url: https://integrate.api.nvidia.com/v1
 api_key_env: NVIDIA_API_KEY
 workspace: ""
@@ -562,8 +562,8 @@ exclude:
   - dist
   - .nimcode
 models:
-  - meta/llama-3.1-70b-instruct
-  - meta/llama-3.1-8b-instruct
+  - nvidia/nemotron-3.5-lightning-30b-a3b
+  - nvidia/nemotron-3.5-bolt-e4b
 docker:
   enabled: false
   image: debian:bookworm-slim
