@@ -194,9 +194,9 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("auto_approve", false)
 	v.SetDefault("shell_timeout", "30s")
 	v.SetDefault("request_timeout", "5m")
-	v.SetDefault("max_steps", 20)
-	v.SetDefault("context_budget", 12000)
-	v.SetDefault("history_budget", 24000)
+	v.SetDefault("max_steps", 0)
+	v.SetDefault("context_budget", 0)
+	v.SetDefault("history_budget", 0)
 	v.SetDefault("exclude", []string{".git", "node_modules", "vendor", "dist", ".nimcode"})
 	v.SetDefault("log_level", "info")
 	v.SetDefault("reviewer_model", "")
@@ -423,11 +423,11 @@ func (c *Config) Validate() error {
 	default:
 		problems = append(problems, fmt.Sprintf("theme %q is not mocha, tokyo, or mono", c.Theme))
 	}
-	if c.MaxSteps < 1 || c.MaxSteps > 100 {
-		problems = append(problems, "max_steps must be between 1 and 100")
+	if c.MaxSteps < 0 || c.MaxSteps > 100 {
+		problems = append(problems, "max_steps must be 0 (unlimited) or between 1 and 100")
 	}
-	if c.ContextBudget < 1000 || c.ContextBudget > 200000 {
-		problems = append(problems, "context_budget must be between 1000 and 200000")
+	if c.ContextBudget != 0 && (c.ContextBudget < 1000 || c.ContextBudget > 200000) {
+		problems = append(problems, "context_budget must be 0 (unlimited) or between 1000 and 200000")
 	}
 	if c.HistoryBudget != 0 && (c.HistoryBudget < 2000 || c.HistoryBudget > 400000) {
 		problems = append(problems, "history_budget must be 0 (disabled) or between 2000 and 400000")
@@ -664,8 +664,8 @@ sidebar: true
 auto_approve: false
 shell_timeout: 30s
 request_timeout: 5m
-max_steps: 20
-context_budget: 12000
+max_steps: 0            # 0 = unlimited
+context_budget: 0       # 0 = no NimCode-imposed limit
 history_budget: 24000
 log_level: info
 reviewer_model: ""

@@ -20,9 +20,9 @@ sidebar: true
 auto_approve: false
 shell_timeout: 30s
 request_timeout: 5m
-max_steps: 20
-context_budget: 12000
-history_budget: 24000   # auto-compaction threshold (0 disables)
+max_steps: 0
+context_budget: 0
+history_budget: 0   # auto-compaction threshold (0 disables)
 log_level: info
 reviewer_model: ""       # optional separate model for /review
 reviewer_provider: ""    # optional separate provider preset for /review
