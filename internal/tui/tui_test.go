@@ -1,0 +1,352 @@
+package tui
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/nimcode/nimcode/internal/agent"
+	"github.com/nimcode/nimcode/internal/app"
+	"github.com/nimcode/nimcode/internal/config"
+	"github.com/nimcode/nimcode/internal/metrics"
+	"github.com/nimcode/nimcode/internal/permissions"
+	"github.com/nimcode/nimcode/internal/provider"
+	"github.com/nimcode/nimcode/internal/sessions"
+	"github.com/nimcode/nimcode/internal/tools"
+	"github.com/nimcode/nimcode/internal/workspace"
+)
+
+type stubProvider struct{ model string }
+
+func (s *stubProvider) Name() string      { return "fake" }
+func (s *stubProvider) Model() string     { return s.model }
+func (s *stubProvider) SetModel(m string) { s.model = m }
+func (s *stubProvider) BaseURL() string   { return "http://fake" }
+func (s *stubProvider) Capabilities() provider.Capabilities {
+	return provider.Capabilities{Streaming: true, Tools: true}
+}
+func (s *stubProvider) Chat(context.Context, provider.Request) (provider.Stream, error) {
+	return nil, errors.New("not used in UI tests")
+}
+
+func testModel(t *testing.T) (*Model, *Approver) {
+	t.Helper()
+	dir := t.TempDir()
+	cfg := &config.Config{
+		Theme: "mocha", Model: "fake-model", Provider: "fake", Workspace: dir,
+		Sidebar: true, MaxSteps: 5, ContextBudget: 1000,
+	}
+	ws, err := workspace.Open(dir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := sessions.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	sess, err := store.Create(context.Background(), sessions.Session{Workspace: dir, Provider: "fake", Model: "fake-model"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ap := NewApprover()
+	a := &app.App{
+		Cfg:      cfg,
+		WS:       ws,
+		Perm:     permissions.NewEngine(),
+		Agent:    agent.New(&stubProvider{model: "fake-model"}, nil, agent.ModeAgent, dir),
+		Store:    store,
+		Session:  sess,
+		Metrics:  metrics.New(),
+		Approver: ap,
+	}
+	m := New(a, ap)
+	m.input.Focus()
+	m.ready = true
+	m.width, m.height = 120, 40
+	m.layout()
+	return m, ap
+}
+
+func step(t *testing.T, m *Model, msg tea.Msg) (*Model, tea.Cmd) {
+	t.Helper()
+	out, cmd := m.Update(msg)
+	mm, ok := out.(*Model)
+	if !ok {
+		t.Fatalf("unexpected model type %T", out)
+	}
+	return mm, cmd
+}
+
+func typeText(t *testing.T, m *Model, s string) *Model {
+	t.Helper()
+	for _, r := range s {
+		m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+	}
+	return m
+}
+
+func TestViewAndResize(t *testing.T) {
+	m, _ := testModel(t)
+	v := m.View()
+	if !strings.Contains(v, "NimCode") {
+		t.Fatalf("header missing:\n%s", v)
+	}
+	for _, size := range [][2]int{{120, 40}, {80, 24}, {45, 12}, {200, 60}} {
+		m, _ = step(t, m, tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+		v := m.View()
+		if v == "" {
+			t.Fatalf("empty view at %v", size)
+		}
+	}
+}
+
+func TestSidebarToggle(t *testing.T) {
+	m, _ := testModel(t)
+	if !strings.Contains(m.View(), "MODEL") {
+		t.Fatal("sidebar not visible by default")
+	}
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyCtrlB})
+	if strings.Contains(m.View(), "PROVIDER") {
+		t.Fatal("sidebar still visible after toggle")
+	}
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyCtrlB})
+	if !strings.Contains(m.View(), "PROVIDER") {
+		t.Fatal("sidebar did not come back")
+	}
+}
+
+func TestTypeAndSubmitSlashHelp(t *testing.T) {
+	m, _ := testModel(t)
+	m = typeText(t, m, "/help")
+	if m.input.Value() != "/help" {
+		t.Fatalf("input: %q", m.input.Value())
+	}
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+	if m.input.Value() != "" {
+		t.Fatalf("input not cleared: %q", m.input.Value())
+	}
+	found := false
+	for _, it := range m.items {
+		if it.kind == "notice" && strings.Contains(it.text, "Commands") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("help output missing: %+v", m.items)
+	}
+}
+
+func TestUnknownCommandSuggests(t *testing.T) {
+	m, _ := testModel(t)
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("/modl")})
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+	var text string
+	for _, it := range m.items {
+		if it.kind == "error" {
+			text = it.text
+		}
+	}
+	if !strings.Contains(text, "model") {
+		t.Fatalf("no suggestion: %q", text)
+	}
+}
+
+func TestPaletteFuzzyAndThemeSwitch(t *testing.T) {
+	m, _ := testModel(t)
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyCtrlP})
+	if !m.palette.open {
+		t.Fatal("palette did not open")
+	}
+	m = typeText(t, m, "tokyo")
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+	if m.palette.open {
+		t.Fatal("palette did not close")
+	}
+	if m.theme.Name != "tokyo" {
+		t.Fatalf("theme: %s", m.theme.Name)
+	}
+	if !strings.Contains(m.View(), "NimCode") {
+		t.Fatal("view broken after theme switch")
+	}
+}
+
+func TestThemeCommandInvalid(t *testing.T) {
+	m, _ := testModel(t)
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("/theme nope")})
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+	var last string
+	for _, it := range m.items {
+		last = it.text
+	}
+	if !strings.Contains(last, "unknown theme") {
+		t.Fatalf("got %q", last)
+	}
+	if m.theme.Name != "mocha" {
+		t.Fatal("theme changed on invalid name")
+	}
+}
+
+func TestModeCommands(t *testing.T) {
+	m, _ := testModel(t)
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("/plan")})
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+	if m.app.Agent.GetMode() != agent.ModePlan {
+		t.Fatalf("mode: %s", m.app.Agent.GetMode())
+	}
+	if m.app.Perm.Mode() != permissions.ModePlan {
+		t.Fatalf("permission mode: %s", m.app.Perm.Mode())
+	}
+}
+
+func TestApprovalOverlayAllowOnce(t *testing.T) {
+	m, ap := testModel(t)
+	req := permissions.Request{Tool: "write_file", Class: permissions.ClassWrite, Paths: []string{"a.txt"}}
+	got := make(chan permissions.Choice, 1)
+	go func() {
+		c, _ := ap.Approve(context.Background(), req)
+		got <- c
+	}()
+	// Deliver the request as the UI would.
+	deadline := time.After(2 * time.Second)
+	for m.approval == nil {
+		select {
+		case r := <-ap.requests:
+			m.approval = &r
+		case <-deadline:
+			t.Fatal("approval request never arrived")
+		}
+	}
+	if !strings.Contains(m.View(), "Approval required") {
+		t.Fatal("approval overlay not rendered")
+	}
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("a")})
+	if m.approval != nil {
+		t.Fatal("approval not cleared")
+	}
+	select {
+	case c := <-got:
+		if c != permissions.ChoiceAllowOnce {
+			t.Fatalf("choice: %s", c)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("approver never received a decision")
+	}
+}
+
+func TestApprovalDeny(t *testing.T) {
+	m, ap := testModel(t)
+	got := make(chan permissions.Choice, 1)
+	go func() {
+		c, _ := ap.Approve(context.Background(), permissions.Request{Tool: "run_bash", Class: permissions.ClassExec, Command: "ls"})
+		got <- c
+	}()
+	select {
+	case r := <-ap.requests:
+		m.approval = &r
+	case <-time.After(2 * time.Second):
+		t.Fatal("no request")
+	}
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEsc})
+	select {
+	case c := <-got:
+		if c != permissions.ChoiceDeny {
+			t.Fatalf("choice: %s", c)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no decision")
+	}
+}
+
+func TestStreamingEventsUpdateUI(t *testing.T) {
+	m, _ := testModel(t)
+	m.events = make(chan agent.Event, 8)
+	m.streaming = true
+
+	m, _ = step(t, m, agentEventMsg(agent.Event{Kind: agent.EventText, Text: "hello "}))
+	m, _ = step(t, m, agentEventMsg(agent.Event{Kind: agent.EventText, Text: "world"}))
+	if len(m.items) != 1 || m.items[0].kind != "assistant" || m.items[0].text != "hello world" {
+		t.Fatalf("items: %+v", m.items)
+	}
+
+	call := tools.Call{ID: "c1", Name: "read_file", Arguments: `{"path":"a.go"}`}
+	m, _ = step(t, m, agentEventMsg(agent.Event{Kind: agent.EventToolStart, Call: &call}))
+	if len(m.items) != 2 || m.items[1].state != "running" {
+		t.Fatalf("tool card: %+v", m.items)
+	}
+	out := tools.Outcome{Call: call, Result: tools.Result{Output: "package a", Duration: 5 * time.Millisecond}}
+	m, _ = step(t, m, agentEventMsg(agent.Event{Kind: agent.EventToolEnd, Outcome: &out}))
+	if m.items[1].state != "ok" || m.items[1].outcome == nil {
+		t.Fatalf("tool outcome not applied: %+v", m.items[1])
+	}
+
+	m, _ = step(t, m, agentEventMsg(agent.Event{Kind: agent.EventDone, State: agent.StateDone}))
+	if m.streaming {
+		t.Fatal("still streaming after done")
+	}
+}
+
+func TestDeniedToolCardState(t *testing.T) {
+	m, _ := testModel(t)
+	m.events = make(chan agent.Event, 4)
+	m.streaming = true
+	call := tools.Call{ID: "c1", Name: "write_file"}
+	m, _ = step(t, m, agentEventMsg(agent.Event{Kind: agent.EventToolStart, Call: &call}))
+	out := tools.Outcome{Call: call, Err: &tools.DeniedError{Tool: "write_file", Reason: "deny"}}
+	m, _ = step(t, m, agentEventMsg(agent.Event{Kind: agent.EventToolEnd, Outcome: &out}))
+	if m.items[0].state != "denied" {
+		t.Fatalf("state: %s", m.items[0].state)
+	}
+}
+
+func TestConfirmClear(t *testing.T) {
+	m, _ := testModel(t)
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("/clear")})
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+	if m.confirm == nil {
+		t.Fatal("no confirmation shown")
+	}
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("n")})
+	if m.confirm != nil {
+		t.Fatal("confirmation not dismissed")
+	}
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("/clear")})
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")})
+	if m.confirm != nil {
+		t.Fatal("confirmation not executed")
+	}
+	if len(m.items) == 0 {
+		t.Fatal("expected a cleared notice")
+	}
+}
+
+func TestHistoryRecall(t *testing.T) {
+	m, _ := testModel(t)
+	m.history = []string{"/help", "/stats"}
+	m.histIdx = len(m.history)
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyUp})
+	if m.input.Value() != "/stats" {
+		t.Fatalf("recall: %q", m.input.Value())
+	}
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyUp})
+	if m.input.Value() != "/help" {
+		t.Fatalf("recall 2: %q", m.input.Value())
+	}
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyDown})
+	if m.input.Value() != "/stats" {
+		t.Fatalf("forward: %q", m.input.Value())
+	}
+}
+
+func TestTabCompletesCommand(t *testing.T) {
+	m, _ := testModel(t)
+	m = typeText(t, m, "/sta")
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyTab})
+	if m.input.Value() != "/stats " {
+		t.Fatalf("completion: %q", m.input.Value())
+	}
+}

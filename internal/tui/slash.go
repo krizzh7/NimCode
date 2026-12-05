@@ -1,0 +1,412 @@
+package tui
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/nimcode/nimcode/internal/agent"
+	"github.com/nimcode/nimcode/internal/commands"
+	"github.com/nimcode/nimcode/internal/conv"
+	"github.com/nimcode/nimcode/internal/tools"
+	"github.com/nimcode/nimcode/internal/version"
+)
+
+func versionString() string { return version.Version }
+
+func commandNames() []string { return commands.Names() }
+
+func (m *Model) bg() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), 15*time.Second)
+}
+
+// executeSlash runs a slash command. Commands are real operations; none are
+// display-only stubs.
+func (m *Model) executeSlash(raw string) tea.Cmd {
+	cmd, ok := commands.Parse(raw)
+	if !ok {
+		m.errored("invalid command; try /help")
+		return nil
+	}
+	switch cmd.Name {
+	case "help", "keys":
+		m.appendHelp()
+
+	case "model":
+		if len(cmd.Args) == 0 {
+			list := []string{m.app.Cfg.Model}
+			for _, x := range m.app.Cfg.Models {
+				if x != m.app.Cfg.Model {
+					list = append(list, x)
+				}
+			}
+			m.notice("model: " + m.app.Cfg.Model + "\nAvailable:\n  " + strings.Join(list, "\n  ") + "\nSwitch with /model <name>")
+			return nil
+		}
+		if err := m.app.SwitchModel(cmd.Args[0]); err != nil {
+			m.errored(err.Error())
+		} else {
+			m.notice("model switched to " + cmd.Args[0])
+		}
+
+	case "provider":
+		if len(cmd.Args) == 0 {
+			m.notice("provider: " + m.app.Cfg.Provider + "\nAvailable: nvidia, openai, openrouter, ollama, custom\nSwitch with /provider <name>")
+			return nil
+		}
+		if err := m.app.SwitchProvider(cmd.Args[0]); err != nil {
+			m.errored(err.Error())
+		} else {
+			m.notice(fmt.Sprintf("provider switched to %s (model %s)", m.app.Cfg.Provider, m.app.Cfg.Model))
+		}
+
+	case "theme":
+		if len(cmd.Args) == 0 {
+			var names []string
+			for _, th := range Themes {
+				names = append(names, th.Name)
+			}
+			m.notice("theme: " + m.theme.Name + "\nAvailable: " + strings.Join(names, ", "))
+			return nil
+		}
+		if !m.setTheme(strings.ToLower(cmd.Args[0])) {
+			m.errored("unknown theme " + cmd.Args[0] + "; use mocha, tokyo, or mono")
+		} else {
+			m.notice("theme: " + m.theme.Name)
+		}
+
+	case "agent", "plan", "ask", "review":
+		modes := map[string]agent.Mode{"agent": agent.ModeAgent, "plan": agent.ModePlan, "ask": agent.ModeAsk, "review": agent.ModeReview}
+		m.app.SetMode(modes[cmd.Name])
+		m.notice("mode: " + modeLabel(modes[cmd.Name]))
+		if cmd.Name == "review" {
+			if d, err := m.app.GitDiff(context.Background()); err == nil && strings.TrimSpace(d) != "" {
+				m.notice("current changes:\n" + limitLines(d, 200))
+			}
+		}
+
+	case "context":
+		m.notice(limitLines(m.app.ContextPreview(strings.Join(cmd.Args, " ")), 300))
+
+	case "map":
+		m.notice(m.app.MapText())
+
+	case "diff":
+		ctx, cancel := m.bg()
+		defer cancel()
+		d, err := m.app.GitDiff(ctx)
+		if err != nil {
+			m.errored(err.Error())
+		} else if strings.TrimSpace(d) == "" {
+			m.notice("no uncommitted changes")
+		} else {
+			m.notice(limitLines(d, 400))
+		}
+
+	case "git":
+		m.runGit(cmd.Args)
+
+	case "commit":
+		msg := strings.Join(cmd.Args, " ")
+		if strings.TrimSpace(msg) == "" {
+			m.errored("usage: /commit <message>")
+			return nil
+		}
+		ctx, cancel := m.bg()
+		defer cancel()
+		sha, err := m.app.Commit(ctx, msg)
+		if err != nil {
+			m.errored(err.Error())
+		} else {
+			m.notice("committed " + sha)
+			return m.gitInfoCmd()
+		}
+
+	case "checkpoint":
+		m.runCheckpoint(cmd.Args)
+
+	case "resume":
+		m.runResume(cmd.Args)
+
+	case "export":
+		format := "md"
+		if len(cmd.Args) > 0 {
+			format = strings.ToLower(cmd.Args[0])
+		}
+		if format != "md" && format != "markdown" && format != "json" {
+			m.errored("usage: /export [md|json]")
+			return nil
+		}
+		if format == "markdown" {
+			format = "md"
+		}
+		ctx, cancel := m.bg()
+		defer cancel()
+		p, err := m.app.Export(ctx, format)
+		if err != nil {
+			m.errored(err.Error())
+		} else {
+			m.notice("exported to " + p)
+		}
+
+	case "stats":
+		m.notice(m.app.Stats())
+
+	case "permissions":
+		m.notice(m.permissionsText())
+
+	case "clear":
+		m.confirm = &confirmState{
+			question: "Clear the conversation and start a new session?",
+			action: func() tea.Cmd {
+				if err := m.app.Reset(context.Background()); err != nil {
+					m.errored(err.Error())
+					return nil
+				}
+				m.items = nil
+				m.assistantIdx = -1
+				m.usageIn, m.usageOut = 0, 0
+				m.renderItems()
+				m.notice("conversation cleared")
+				return nil
+			},
+		}
+
+	case "compact":
+		n := m.app.Agent.Compact(12)
+		if n == 0 {
+			m.notice("nothing to compact")
+		} else {
+			m.notice(fmt.Sprintf("compacted %d older messages", n))
+		}
+
+	case "quit", "exit", "q":
+		return tea.Quit
+
+	default:
+		sugg := commands.Suggest(cmd.Name, 3)
+		msg := "unknown command /" + cmd.Name
+		if len(sugg) > 0 {
+			msg += "; did you mean /" + strings.Join(sugg, " or /") + "?"
+		}
+		m.errored(msg)
+	}
+	return nil
+}
+
+func (m *Model) runGit(args []string) {
+	ctx, cancel := m.bg()
+	defer cancel()
+	sub := "status"
+	if len(args) > 0 {
+		sub = args[0]
+	}
+	switch sub {
+	case "status":
+		m.notice(m.app.GitStatusText(ctx))
+	case "log":
+		n := 10
+		if len(args) > 1 {
+			fmt.Sscanf(args[1], "%d", &n)
+		}
+		out, err := m.app.GitLog(ctx, n)
+		if err != nil {
+			m.errored(err.Error())
+		} else {
+			m.notice(out)
+		}
+	case "branch":
+		m.notice("branch: " + m.app.GitBranch(ctx))
+	case "branches":
+		if m.app.Git == nil {
+			m.errored("not a git repository")
+			return
+		}
+		list, err := m.app.Git.ListBranches(ctx)
+		if err != nil {
+			m.errored(err.Error())
+		} else {
+			m.notice(strings.Join(list, "\n"))
+		}
+	default:
+		m.errored("usage: /git [status|log|branch|branches]")
+	}
+}
+
+func (m *Model) runCheckpoint(args []string) {
+	ctx, cancel := m.bg()
+	defer cancel()
+	sub := "create"
+	if len(args) > 0 {
+		sub = args[0]
+	}
+	switch sub {
+	case "create":
+		id, err := m.app.Checkpoint(ctx)
+		if err != nil {
+			m.errored(err.Error())
+		} else {
+			m.notice("checkpoint created: " + id + "\nrestore with /checkpoint restore " + id)
+		}
+	case "list":
+		ids, err := m.app.Checkpoints(ctx)
+		if err != nil {
+			m.errored(err.Error())
+		} else if len(ids) == 0 {
+			m.notice("no checkpoints")
+		} else {
+			m.notice("checkpoints:\n  " + strings.Join(ids, "\n  "))
+		}
+	case "restore":
+		if len(args) < 2 {
+			m.errored("usage: /checkpoint restore <id>")
+			return
+		}
+		id := args[1]
+		m.confirm = &confirmState{
+			question: "Restore checkpoint " + id + "? This discards uncommitted tracked changes.",
+			action: func() tea.Cmd {
+				ctx, cancel := m.bg()
+				defer cancel()
+				if err := m.app.RestoreCheckpoint(ctx, id); err != nil {
+					m.errored(err.Error())
+				} else {
+					m.notice("restored checkpoint " + id)
+				}
+				return m.gitInfoCmd()
+			},
+		}
+	default:
+		m.errored("usage: /checkpoint [create|list|restore <id>]")
+	}
+}
+
+func (m *Model) runResume(args []string) {
+	ctx, cancel := m.bg()
+	defer cancel()
+	if len(args) == 0 {
+		list, err := m.app.Store.List(ctx, 15)
+		if err != nil {
+			m.errored(err.Error())
+			return
+		}
+		if len(list) == 0 {
+			m.notice("no saved sessions")
+			return
+		}
+		var b strings.Builder
+		b.WriteString("saved sessions (resume with /resume <id>):\n")
+		for _, s := range list {
+			title := s.Title
+			if title == "" {
+				title = "(untitled)"
+			}
+			fmt.Fprintf(&b, "  %s  %s  %-20s %s\n", s.ID, s.UpdatedAt.Local().Format("2006-01-02 15:04"), s.Model, truncate(title, 40))
+		}
+		m.notice(strings.TrimRight(b.String(), "\n"))
+		return
+	}
+	id := args[0]
+	if id == "last" {
+		list, err := m.app.Store.List(ctx, 1)
+		if err != nil || len(list) == 0 {
+			m.errored("no saved sessions")
+			return
+		}
+		id = list[0].ID
+	}
+	msgs, err := m.app.Resume(ctx, id)
+	if err != nil {
+		m.errored(err.Error())
+		return
+	}
+	m.loadMessages(msgs)
+	m.notice(fmt.Sprintf("resumed session %s (%d messages)", id, len(msgs)))
+}
+
+func (m *Model) loadMessages(msgs []conv.Message) {
+	m.items = nil
+	for _, msg := range msgs {
+		switch msg.Role {
+		case conv.RoleUser:
+			m.items = append(m.items, chatItem{kind: "user", text: msg.Content, at: msg.CreatedAt})
+		case conv.RoleAssistant:
+			if strings.TrimSpace(msg.Content) != "" {
+				m.items = append(m.items, chatItem{kind: "assistant", text: msg.Content, at: msg.CreatedAt})
+			}
+		case conv.RoleTool:
+			state := "ok"
+			switch {
+			case strings.HasPrefix(msg.Content, "DENIED"):
+				state = "denied"
+			case strings.HasPrefix(msg.Content, "ERROR"):
+				state = "failed"
+			}
+			c := tools.Call{ID: msg.ToolCallID, Name: msg.Name}
+			o := tools.Outcome{Call: c, Result: tools.Result{Output: msg.Content}}
+			m.items = append(m.items, chatItem{kind: "tool", call: &c, outcome: &o, state: state, at: msg.CreatedAt})
+		}
+	}
+	m.assistantIdx = -1
+	m.renderItems()
+	m.vp.GotoBottom()
+}
+
+func (m *Model) permissionsText() string {
+	grants := m.app.Perm.SessionKeys()
+	g := "none"
+	if len(grants) > 0 {
+		g = strings.Join(grants, ", ")
+	}
+	return fmt.Sprintf(`mode:                 %s
+auto-approve:         %s
+trust workspace reads: %s
+auto may run destructive: %s
+session grants:       %s
+
+Rules:
+  reads                 allowed
+  writes/edits          ask (auto-approve can allow)
+  shell commands        ask (auto-approve can allow non-destructive)
+  destructive commands  always ask explicitly
+  git commits           ask (auto-approve can allow)
+  checkpoint restore    always ask explicitly`,
+		modeLabel(m.app.Agent.GetMode()), onOff(m.app.Perm.Auto()),
+		onOff(m.app.Cfg.Permissions.TrustReads), onOff(m.app.Cfg.Permissions.AllowDestructive), g)
+}
+
+func (m *Model) appendHelp() {
+	var b strings.Builder
+	b.WriteString("Commands\n")
+	for _, s := range commands.Specs {
+		fmt.Fprintf(&b, "  %-28s %s\n", s.Usage, s.Help)
+	}
+	b.WriteString(`
+Keys
+  enter            send
+  ctrl+j           newline
+  ctrl+p           command palette
+  ctrl+b           toggle sidebar
+  ctrl+o           expand/collapse tool cards
+  tab              complete command / toggle focus
+  pgup/pgdn        scroll conversation
+  j/k              scroll when the conversation is focused
+  ctrl+c           cancel the running agent, or quit
+  ctrl+d           quit (empty input)
+  esc              close overlay / clear status
+
+Modes
+  agent   autonomous: inspect, edit, execute, verify
+  plan    read-only planning; produces a plan for approval
+  ask     read-only questions
+  review  read-only review of current changes
+
+Permissions
+  Writes, shell commands, and Git writes ask before running unless
+  auto-approval is enabled. Destructive operations always ask.
+  In Docker mode shell commands run in a disposable container that mounts
+  only the workspace; otherwise they run on the host, unsandboxed.`)
+	m.notice(b.String())
+}

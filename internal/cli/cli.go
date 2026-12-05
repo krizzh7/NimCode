@@ -1,0 +1,419 @@
+// Package cli implements the NimCode command line.
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/nimcode/nimcode/internal/agent"
+	"github.com/nimcode/nimcode/internal/app"
+	"github.com/nimcode/nimcode/internal/config"
+	"github.com/nimcode/nimcode/internal/gitx"
+	"github.com/nimcode/nimcode/internal/logx"
+	"github.com/nimcode/nimcode/internal/permissions"
+	"github.com/nimcode/nimcode/internal/sessions"
+	"github.com/nimcode/nimcode/internal/tui"
+	"github.com/nimcode/nimcode/internal/version"
+	"github.com/spf13/cobra"
+)
+
+type flags struct {
+	config     string
+	workspace  string
+	model      string
+	baseURL    string
+	apiKeyEnv  string
+	provider   string
+	autoApprov bool
+	docker     bool
+	theme      string
+	logLevel   string
+	maxSteps   int
+}
+
+var fl flags
+
+// Execute runs the CLI and returns a process exit code.
+func Execute() int {
+	root := newRoot()
+	if err := root.Execute(); err != nil {
+		fmt.Fprintln(os.Stderr, "nimcode:", err)
+		return 1
+	}
+	return 0
+}
+
+func newRoot() *cobra.Command {
+	root := &cobra.Command{
+		Use:           "nimcode",
+		Short:         "AI coding agent for the terminal",
+		Long:          "NimCode is a terminal AI development environment.\nIntelligence. Engineering. Inside your terminal.",
+		Version:       version.Version,
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) > 0 {
+				return fmt.Errorf("unexpected arguments %q; use 'nimcode run <prompt>' for headless mode", args)
+			}
+			return runTUI(cmd)
+		},
+	}
+	pf := root.PersistentFlags()
+	pf.StringVar(&fl.config, "config", "", "configuration file (default ~/.config/nimcode/config.yaml)")
+	pf.StringVar(&fl.workspace, "workspace", "", "workspace directory")
+	pf.StringVar(&fl.model, "model", "", "model name")
+	pf.StringVar(&fl.baseURL, "base-url", "", "OpenAI-compatible API base URL")
+	pf.StringVar(&fl.apiKeyEnv, "api-key-env", "", "environment variable holding the API key")
+	pf.StringVar(&fl.provider, "provider", "", "provider preset: nvidia, openai, openrouter, ollama, custom")
+	pf.BoolVar(&fl.autoApprov, "auto-approve", false, "auto-approve non-destructive tool calls")
+	pf.BoolVar(&fl.docker, "docker", false, "run shell commands in a Docker container")
+	pf.StringVar(&fl.theme, "theme", "", "theme: mocha, tokyo, mono")
+	pf.StringVar(&fl.logLevel, "log-level", "", "log level: debug, info, warn, error")
+	pf.IntVar(&fl.maxSteps, "max-steps", 0, "maximum agent steps per task")
+
+	root.AddCommand(newRun(), newInit(), newConfigCmd(), newDoctor(), newSessions(), newVersion())
+	return root
+}
+
+func newVersion() *cobra.Command {
+	return &cobra.Command{
+		Use:   "version",
+		Short: "Print the version",
+		Run: func(cmd *cobra.Command, args []string) {
+			fmt.Fprintf(cmd.OutOrStdout(), "NimCode %s\n", version.Version)
+		},
+	}
+}
+
+func newRun() *cobra.Command {
+	return &cobra.Command{
+		Use:   "run [prompt]",
+		Short: "Run one agent task without the TUI",
+		Long:  "Run one agent task headlessly. Reads the prompt from stdin when no argument is given.",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runHeadless(cmd, args)
+		},
+	}
+}
+
+func newInit() *cobra.Command {
+	return &cobra.Command{
+		Use:   "init",
+		Short: "Write a starter configuration file",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			path := fl.config
+			if path == "" {
+				path = config.DefaultConfigPath()
+			}
+			if err := config.InitFile(path); err != nil {
+				return err
+			}
+			fmt.Fprintln(cmd.OutOrStdout(), "wrote", config.Expand(path))
+			return nil
+		},
+	}
+}
+
+func newConfigCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "config",
+		Short: "Print the resolved configuration (secrets are not shown)",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, err := resolveConfig(cmd)
+			if err != nil {
+				return err
+			}
+			keyState := "missing"
+			if cfg.HasAPIKey() {
+				keyState = "set"
+			}
+			out := cmd.OutOrStdout()
+			fmt.Fprintf(out, "config file:   %s\n", cfg.ConfigPath)
+			fmt.Fprintf(out, "provider:      %s\n", cfg.Provider)
+			fmt.Fprintf(out, "model:         %s\n", cfg.Model)
+			fmt.Fprintf(out, "base url:      %s\n", cfg.BaseURL)
+			fmt.Fprintf(out, "api key env:   %s (%s)\n", cfg.APIKeyEnv, keyState)
+			fmt.Fprintf(out, "workspace:     %s\n", cfg.Workspace)
+			fmt.Fprintf(out, "theme:         %s\n", cfg.Theme)
+			fmt.Fprintf(out, "sidebar:       %v\n", cfg.Sidebar)
+			fmt.Fprintf(out, "auto approve:  %v\n", cfg.AutoApprove)
+			fmt.Fprintf(out, "shell timeout: %s\n", cfg.ShellTimeout)
+			fmt.Fprintf(out, "max steps:     %d\n", cfg.MaxSteps)
+			fmt.Fprintf(out, "context budget: %d\n", cfg.ContextBudget)
+			fmt.Fprintf(out, "docker:        %v (%s)\n", cfg.Docker.Enabled, cfg.Docker.Image)
+			fmt.Fprintf(out, "log level:     %s\n", cfg.LogLevel)
+			fmt.Fprintf(out, "data dir:      %s\n", cfg.DataDir())
+			return nil
+		},
+	}
+}
+
+func newDoctor() *cobra.Command {
+	return &cobra.Command{
+		Use:   "doctor",
+		Short: "Check the environment for common problems",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, err := resolveConfig(cmd)
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			ok := true
+			check := func(name string, pass bool, detail string) {
+				mark := "ok  "
+				if !pass {
+					mark = "FAIL"
+					ok = false
+				}
+				fmt.Fprintf(out, "[%s] %-18s %s\n", mark, name, detail)
+			}
+			_, wsErr := os.Stat(cfg.Workspace)
+			check("workspace", wsErr == nil, cfg.Workspace)
+			check("api key", cfg.HasAPIKey(), cfg.APIKeyEnv)
+			_, inGit := gitx.Detect(cfg.Workspace)
+			check("git", inGit, "repository detected")
+			_, dockerErr := execLookPath("docker")
+			check("docker", dockerErr == nil || !cfg.Docker.Enabled, map[bool]string{true: "docker available", false: "docker not found (required by --docker)"}[dockerErr == nil])
+			dirErr := os.MkdirAll(cfg.DataDir(), 0o700)
+			check("data dir", dirErr == nil, cfg.DataDir())
+			if !ok {
+				return errors.New("doctor found problems")
+			}
+			return nil
+		},
+	}
+}
+
+func newSessions() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "sessions",
+		Short: "Inspect persisted sessions",
+	}
+	list := &cobra.Command{
+		Use:   "list",
+		Short: "List recent sessions",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, err := resolveConfig(cmd)
+			if err != nil {
+				return err
+			}
+			st, err := sessions.Open(cfg.DBPath())
+			if err != nil {
+				return err
+			}
+			defer st.Close()
+			list, err := st.List(context.Background(), 30)
+			if err != nil {
+				return err
+			}
+			if len(list) == 0 {
+				fmt.Fprintln(cmd.OutOrStdout(), "no sessions")
+				return nil
+			}
+			for _, s := range list {
+				fmt.Fprintf(cmd.OutOrStdout(), "%s  %s  %-24s %s\n", s.ID, s.UpdatedAt.Local().Format("2006-01-02 15:04"), s.Model, s.Title)
+			}
+			return nil
+		},
+	}
+	show := &cobra.Command{
+		Use:   "show <id>",
+		Short: "Print a session as Markdown",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, err := resolveConfig(cmd)
+			if err != nil {
+				return err
+			}
+			st, err := sessions.Open(cfg.DBPath())
+			if err != nil {
+				return err
+			}
+			defer st.Close()
+			md, err := st.ExportMarkdown(context.Background(), args[0])
+			if err != nil {
+				return err
+			}
+			fmt.Fprint(cmd.OutOrStdout(), md)
+			return nil
+		},
+	}
+	del := &cobra.Command{
+		Use:   "delete <id>",
+		Short: "Delete a session",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, err := resolveConfig(cmd)
+			if err != nil {
+				return err
+			}
+			st, err := sessions.Open(cfg.DBPath())
+			if err != nil {
+				return err
+			}
+			defer st.Close()
+			if err := st.Delete(context.Background(), args[0]); err != nil {
+				return err
+			}
+			fmt.Fprintln(cmd.OutOrStdout(), "deleted", args[0])
+			return nil
+		},
+	}
+	cmd.AddCommand(list, show, del)
+	return cmd
+}
+
+func overrides(cmd *cobra.Command) config.Overrides {
+	var o config.Overrides
+	set := func(name string) bool { return cmd.Flags().Changed(name) }
+	if set("config") {
+		o.ConfigPath = &fl.config
+	}
+	if set("workspace") {
+		o.Workspace = &fl.workspace
+	}
+	if set("model") {
+		o.Model = &fl.model
+	}
+	if set("base-url") {
+		o.BaseURL = &fl.baseURL
+	}
+	if set("api-key-env") {
+		o.APIKeyEnv = &fl.apiKeyEnv
+	}
+	if set("provider") {
+		o.Provider = &fl.provider
+	}
+	if set("auto-approve") {
+		o.AutoApprove = &fl.autoApprov
+	}
+	if set("docker") {
+		o.Docker = &fl.docker
+	}
+	if set("theme") {
+		o.Theme = &fl.theme
+	}
+	if set("log-level") {
+		o.LogLevel = &fl.logLevel
+	}
+	if set("max-steps") {
+		o.MaxSteps = &fl.maxSteps
+	}
+	return o
+}
+
+func resolveConfig(cmd *cobra.Command) (*config.Config, error) {
+	return config.Load(fl.config, overrides(cmd))
+}
+
+func setupLogging(cfg *config.Config) {
+	if err := os.MkdirAll(cfg.DataDir(), 0o700); err != nil {
+		return
+	}
+	_ = logx.Setup(cfg.LogPath(), cfg.LogLevel, false)
+	if key, err := cfg.APIKey(); err == nil && key != "" {
+		logx.SetSecrets(key)
+	}
+}
+
+func runTUI(cmd *cobra.Command) error {
+	cfg, err := resolveConfig(cmd)
+	if err != nil {
+		return err
+	}
+	setupLogging(cfg)
+	approver := tui.NewApprover()
+	a, err := app.New(context.Background(), cfg, approver)
+	if err != nil {
+		return err
+	}
+	defer a.Close()
+
+	model := tui.New(a, approver)
+	p := tea.NewProgram(model, tea.WithAltScreen(), tea.WithMouseCellMotion())
+	_, err = p.Run()
+	return err
+}
+
+func runHeadless(cmd *cobra.Command, args []string) error {
+	prompt := strings.Join(args, " ")
+	if strings.TrimSpace(prompt) == "" {
+		data, err := io.ReadAll(cmd.InOrStdin())
+		if err != nil {
+			return err
+		}
+		prompt = strings.TrimSpace(string(data))
+	}
+	if prompt == "" {
+		return errors.New("no prompt; pass an argument or stdin")
+	}
+	cfg, err := resolveConfig(cmd)
+	if err != nil {
+		return err
+	}
+	setupLogging(cfg)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	approver := permissions.PolicyApprover{Auto: cfg.AutoApprove}
+	a, err := app.New(ctx, cfg, approver)
+	if err != nil {
+		return err
+	}
+	defer a.Close()
+
+	out := cmd.OutOrStdout()
+	errOut := cmd.ErrOrStderr()
+	err = a.Send(ctx, prompt, func(ev agent.Event) {
+		switch ev.Kind {
+		case agent.EventText:
+			fmt.Fprint(out, ev.Text)
+		case agent.EventNotice:
+			fmt.Fprintln(errOut, "note:", ev.Text)
+		case agent.EventToolStart:
+			if ev.Call != nil {
+				fmt.Fprintf(errOut, "→ %s\n", ev.Call.Name)
+			}
+		case agent.EventToolEnd:
+			if ev.Outcome != nil {
+				status := "ok"
+				if ev.Outcome.Err != nil {
+					status = ev.Outcome.Err.Error()
+				}
+				fmt.Fprintf(errOut, "← %s (%s) %s\n", ev.Outcome.Call.Name, ev.Outcome.Result.Duration.Round(1e6), status)
+			}
+		case agent.EventError:
+			if ev.Err != nil {
+				fmt.Fprintln(errOut, "error:", ev.Err)
+			}
+		case agent.EventDone:
+			fmt.Fprintln(out)
+		}
+	})
+	if err != nil {
+		return err
+	}
+	return nil
+}
+
+// execLookPath is a small indirection so doctor stays testable.
+var execLookPath = func(name string) (string, error) {
+	for _, dir := range strings.Split(os.Getenv("PATH"), string(os.PathListSeparator)) {
+		if dir == "" {
+			continue
+		}
+		p := filepath.Join(dir, name)
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			return p, nil
+		}
+	}
+	return "", errors.New(name + " not found in PATH")
+}
