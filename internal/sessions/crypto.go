@@ -5,6 +5,7 @@ import (
 	"crypto/cipher"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -19,10 +20,30 @@ type contentCipher struct {
 	aead cipher.AEAD
 }
 
-// loadOrCreateKey reads a 32-byte key or creates one with 0600 permissions.
+// loadOrCreateKey returns a 32-byte key. NIMCODE_SESSION_KEY (hex or base64)
+// takes precedence and is never written to disk. Otherwise the key file is
+// read, or created with 0600 permissions.
 func loadOrCreateKey(path string) ([]byte, error) {
+	if env := strings.TrimSpace(os.Getenv("NIMCODE_SESSION_KEY")); env != "" {
+		key, err := decodeKey(env)
+		if err != nil {
+			return nil, fmt.Errorf("NIMCODE_SESSION_KEY: %w", err)
+		}
+		return key, nil
+	}
 	if path == "" {
 		return nil, fmt.Errorf("session key path is empty")
+	}
+	if info, err := os.Lstat(path); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return nil, fmt.Errorf("session key %s must not be a symlink", path)
+		}
+		if !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("session key %s is not a regular file", path)
+		}
+		if info.Mode().Perm()&0o077 != 0 {
+			return nil, fmt.Errorf("session key %s has insecure permissions %04o; run: chmod 600 %s", path, info.Mode().Perm(), path)
+		}
 	}
 	data, err := os.ReadFile(path)
 	if err == nil {
@@ -56,6 +77,18 @@ func loadOrCreateKey(path string) ([]byte, error) {
 		return nil, err
 	}
 	return key, nil
+}
+
+func decodeKey(s string) ([]byte, error) {
+	if len(s) == 64 {
+		if b, err := hex.DecodeString(s); err == nil {
+			return b, nil
+		}
+	}
+	if b, err := base64.StdEncoding.DecodeString(s); err == nil && len(b) == 32 {
+		return b, nil
+	}
+	return nil, fmt.Errorf("must be 32 bytes encoded as 64 hex characters or base64")
 }
 
 func newContentCipher(key []byte) (*contentCipher, error) {
