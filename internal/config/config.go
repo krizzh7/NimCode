@@ -102,6 +102,11 @@ type MCPConfig struct {
 	Servers map[string]MCPServerConfig `mapstructure:"servers"`
 }
 
+// PluginsConfig controls executable workspace plugins.
+type PluginsConfig struct {
+	Enabled bool `mapstructure:"enabled"`
+}
+
 // WorkspaceOptions tunes filesystem boundary checks.
 type WorkspaceOptions struct {
 	AllowCrossDevice bool `mapstructure:"allow_cross_device"`
@@ -129,6 +134,7 @@ type Config struct {
 	ReviewerProvider string           `mapstructure:"reviewer_provider"`
 	Team             TeamConfig       `mapstructure:"team"`
 	MCP              MCPConfig        `mapstructure:"mcp"`
+	Plugins          PluginsConfig    `mapstructure:"plugins"`
 	Docker           DockerConfig     `mapstructure:"docker"`
 	Permissions      PermissionConfig `mapstructure:"permissions"`
 	Session          SessionConfig    `mapstructure:"session"`
@@ -213,6 +219,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("exclude", []string{".git", "node_modules", "vendor", "dist", ".nimcode"})
 	v.SetDefault("log_level", "info")
 	v.SetDefault("reviewer_model", "")
+	v.SetDefault("plugins.enabled", false)
 	v.SetDefault("docker.enabled", false)
 	v.SetDefault("docker.image", "debian:bookworm-slim")
 	v.SetDefault("docker.network", false)

@@ -20,6 +20,7 @@ import (
 	"github.com/nimcode/nimcode/internal/metrics"
 	"github.com/nimcode/nimcode/internal/orchestra"
 	"github.com/nimcode/nimcode/internal/permissions"
+	"github.com/nimcode/nimcode/internal/plugins"
 	"github.com/nimcode/nimcode/internal/project"
 	"github.com/nimcode/nimcode/internal/provider"
 	"github.com/nimcode/nimcode/internal/provider/openai"
@@ -53,6 +54,7 @@ type App struct {
 	mcpServers []mcpServer
 	Memory     *memory.Store
 	Skills     *skills.Set
+	Plugins    *plugins.Set
 
 	mu          sync.Mutex
 	idxMu       sync.RWMutex
@@ -146,6 +148,11 @@ func New(ctx context.Context, cfg *config.Config, approver permissions.Approver)
 	team := orchestra.New(&orchestra.AgentRunner{Agent: a.Agent, Resolve: a.resolveProvider})
 	applyStageConfig(team.Stages, cfg.Team.Models)
 	a.Team = team
+	if cfg.Plugins.Enabled {
+		set, _ := plugins.Load(filepath.Join(ws.Root, ".nimcode", "plugins"))
+		a.Plugins = set
+		a.Exec.Extra = append(a.Exec.Extra, set.Tools([]string{cfg.APIKeyEnv}, 30*time.Second, ws.Root)...)
+	}
 	a.startMCPServers(ctx)
 
 	var store *sessions.Store

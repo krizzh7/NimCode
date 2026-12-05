@@ -395,6 +395,18 @@ func (m *Model) executeSlash(raw string) tea.Cmd {
 			m.notice("created " + p + "\nEdit it to give NimCode project-specific guidance.")
 		}
 
+	case "plugins":
+		if m.app.Plugins == nil || m.app.Plugins.Count() == 0 {
+			m.notice("no plugins loaded\nEnable with plugins.enabled: true and add executables under .nimcode/plugins/")
+			return nil
+		}
+		var b strings.Builder
+		fmt.Fprintf(&b, "%d plugins (tools are permission-gated):\n", m.app.Plugins.Count())
+		for _, pl := range m.app.Plugins.List() {
+			fmt.Fprintf(&b, "  %-24s %s\n", "plugin_"+pl.Name, pl.Description)
+		}
+		m.notice(strings.TrimRight(b.String(), "\n"))
+
 	case "resume":
 		m.runResume(cmd.Args)
 
