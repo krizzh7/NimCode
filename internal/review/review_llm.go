@@ -18,6 +18,9 @@ import (
 // an out-of-range line, or evidence that is not on the cited line are rejected.
 type LLMReviewer struct {
 	Provider provider.Provider
+	// ResponseFormat is passed through when the provider supports structured
+	// output (the caller decides based on capabilities).
+	ResponseFormat map[string]any
 }
 
 type modelFinding struct {
@@ -61,7 +64,8 @@ func (l *LLMReviewer) Review(ctx context.Context, patch string, contents map[str
 			{Role: conv.RoleSystem, Content: reviewSystem},
 			{Role: conv.RoleUser, Content: "Changed files: " + strings.Join(files, ", ") + "\n\n```diff\n" + patch + "\n```"},
 		},
-		Temperature: 0.1,
+		Temperature:    0.1,
+		ResponseFormat: l.ResponseFormat,
 	}
 	stream, err := l.Provider.Chat(ctx, req)
 	if err != nil {

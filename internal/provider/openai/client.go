@@ -28,12 +28,49 @@ type APIError struct {
 	Body   string
 }
 
+// Hint returns an actionable explanation for common provider failures.
+// It never includes credentials.
+func (e *APIError) Hint() string {
+	low := strings.ToLower(e.Body)
+	switch {
+	case strings.Contains(low, "context_length_exceeded"),
+		strings.Contains(low, "maximum context length"),
+		strings.Contains(low, "context window"),
+		strings.Contains(low, "too many tokens"):
+		return "the request exceeds the model's context window; run /compact or lower context_budget"
+	}
+	switch e.Status {
+	case http.StatusBadRequest:
+		return "the provider rejected the request; check the model name and parameters"
+	case http.StatusUnauthorized:
+		return "authentication failed; check the API key environment variable"
+	case http.StatusForbidden:
+		return "access denied for this model or account"
+	case http.StatusNotFound:
+		return "model or endpoint not found; check the model name and base_url"
+	case http.StatusRequestTimeout:
+		return "the provider timed out; retry the request"
+	case http.StatusRequestEntityTooLarge:
+		return "the request is too large; compact the conversation or reduce context_budget"
+	case http.StatusTooManyRequests:
+		return "rate limited; wait and retry"
+	}
+	if e.Status >= 500 {
+		return "provider server error; retry later"
+	}
+	return ""
+}
+
 func (e *APIError) Error() string {
 	body := e.Body
 	if len(body) > 300 {
 		body = body[:300]
 	}
-	return fmt.Sprintf("provider returned HTTP %d: %s", e.Status, strings.TrimSpace(body))
+	msg := fmt.Sprintf("provider returned HTTP %d: %s", e.Status, strings.TrimSpace(body))
+	if hint := e.Hint(); hint != "" {
+		msg += " (" + hint + ")"
+	}
+	return msg
 }
 
 // Options configures the shared OpenAI-compatible client.
@@ -112,8 +149,9 @@ func New(opt Options) (*Client, error) {
 		model:         opt.Model,
 		streamOptions: true,
 		caps: provider.Capabilities{
-			Streaming: true,
-			Tools:     true,
+			Streaming:  true,
+			Tools:      true,
+			Structured: true,
 		},
 	}, nil
 }
@@ -148,6 +186,12 @@ func (c *Client) disableStreamOptions() {
 	c.mu.Unlock()
 }
 
+func (c *Client) disableStructured() {
+	c.mu.Lock()
+	c.caps.Structured = false
+	c.mu.Unlock()
+}
+
 // Chat starts a streaming completion. Retries apply to connection setup and
 // HTTP 429/5xx responses before any event is delivered. A stream that breaks
 // after the first byte is returned as an error and is not replayed.
@@ -171,9 +215,10 @@ func (c *Client) Chat(ctx context.Context, req provider.Request) (provider.Strea
 	c.mu.Lock()
 	useStreamOpts = c.streamOptions
 	c.mu.Unlock()
+	useStructured := req.ResponseFormat != nil && c.Capabilities().Structured
 	stripped := false
-	for pass := 0; pass < 3; pass++ {
-		body, contentType, err := c.post(ctx, model, req, useTools, useStreamOpts)
+	for pass := 0; pass < 4; pass++ {
+		body, contentType, err := c.post(ctx, model, req, useTools, useStreamOpts, useStructured)
 		if err != nil {
 			var api *APIError
 			if errors.As(err, &api) && api.Status == http.StatusBadRequest {
@@ -181,6 +226,11 @@ func (c *Client) Chat(ctx context.Context, req provider.Request) (provider.Strea
 				if useStreamOpts && strings.Contains(low, "stream_options") {
 					useStreamOpts = false
 					c.disableStreamOptions()
+					continue
+				}
+				if useStructured && strings.Contains(low, "response_format") {
+					useStructured = false
+					c.disableStructured()
 					continue
 				}
 				if useTools && (strings.Contains(low, "tool") || strings.Contains(low, "function")) {
@@ -201,8 +251,8 @@ func (c *Client) Chat(ctx context.Context, req provider.Request) (provider.Strea
 	return nil, errors.New("provider request failed after capability fallbacks")
 }
 
-func (c *Client) post(ctx context.Context, model string, req provider.Request, useTools, useStreamOpts bool) (io.ReadCloser, string, error) {
-	payload, err := c.payload(model, req, useTools, useStreamOpts)
+func (c *Client) post(ctx context.Context, model string, req provider.Request, useTools, useStreamOpts, useStructured bool) (io.ReadCloser, string, error) {
+	payload, err := c.payload(model, req, useTools, useStreamOpts, useStructured)
 	if err != nil {
 		return nil, "", err
 	}
@@ -268,7 +318,7 @@ func (c *Client) endpoint() string {
 	return base + "/chat/completions"
 }
 
-func (c *Client) payload(model string, req provider.Request, useTools, useStreamOpts bool) ([]byte, error) {
+func (c *Client) payload(model string, req provider.Request, useTools, useStreamOpts, useStructured bool) ([]byte, error) {
 	msgs := make([]map[string]any, 0, len(req.Messages))
 	for _, m := range req.Messages {
 		item := map[string]any{
@@ -307,6 +357,9 @@ func (c *Client) payload(model string, req provider.Request, useTools, useStream
 	}
 	if useStreamOpts {
 		body["stream_options"] = map[string]any{"include_usage": true}
+	}
+	if useStructured {
+		body["response_format"] = req.ResponseFormat
 	}
 	if useTools {
 		tools := make([]map[string]any, 0, len(req.Tools))

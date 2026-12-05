@@ -17,7 +17,6 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -92,14 +91,8 @@ func (r *Runner) Run(ctx context.Context, command string) Result {
 
 	cmd := exec.CommandContext(rctx, name, args...)
 	cmd.Dir = r.Dir
-	// Own process group so cancellation reaches children, not just the shell.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error {
-		if cmd.Process == nil {
-			return nil
-		}
-		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-	}
+	// Cancellation must reach children, not just the shell.
+	configureProcess(cmd)
 	cmd.WaitDelay = 5 * time.Second
 
 	outBuf := &limitedBuffer{max: max}

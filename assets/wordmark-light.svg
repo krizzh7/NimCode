@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="160" viewBox="0 0 640 160" role="img" aria-label="NimCode wordmark (light)">
+  <rect width="640" height="160" fill="#eff1f5"/>
+  <rect x="24" y="32" width="96" height="96" rx="20" fill="#ffffff" stroke="#ccd0da" stroke-width="2"/>
+  <path d="M52 78 l14 12 -14 12" fill="none" stroke="#1e66f5" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="76" y="98" width="24" height="6" rx="3" fill="#40a02b"/>
+  <text x="144" y="90" font-family="ui-monospace, Menlo, monospace" font-size="52" font-weight="700" fill="#4c4f69">NimCode</text>
+  <text x="146" y="120" font-family="ui-monospace, Menlo, monospace" font-size="16" fill="#8c8fa1">Intelligence. Engineering. Inside your terminal.</text>
+</svg>

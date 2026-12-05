@@ -59,6 +59,8 @@ type Index struct {
 
 	symbols  map[string][]string
 	imported map[string][]string
+	graph    map[string][]string
+	reverse  map[string][]string
 }
 
 // Build indexes root. exclude lists directory or file names skipped at any
@@ -834,6 +836,7 @@ func (i *Index) buildRefs() {
 			i.imported[imp] = appendUnique(i.imported[imp], f.Rel)
 		}
 	}
+	i.buildGraph()
 }
 
 // References returns the files that declare a symbol (case-insensitive).

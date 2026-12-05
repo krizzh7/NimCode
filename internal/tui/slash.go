@@ -9,11 +9,14 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/nimcode/nimcode/internal/agent"
 	"github.com/nimcode/nimcode/internal/app"
+	"github.com/nimcode/nimcode/internal/bench"
 	"github.com/nimcode/nimcode/internal/commands"
 	"github.com/nimcode/nimcode/internal/conv"
+	"github.com/nimcode/nimcode/internal/memory"
 	"github.com/nimcode/nimcode/internal/review"
 	"github.com/nimcode/nimcode/internal/sessions"
 	"github.com/nimcode/nimcode/internal/tools"
+	"github.com/nimcode/nimcode/internal/verify"
 	"github.com/nimcode/nimcode/internal/version"
 )
 
@@ -30,6 +33,68 @@ func reviewCmd(a *app.App) tea.Cmd {
 		defer cancel()
 		rep, err := a.Review(ctx, true)
 		return reviewMsg{report: rep, err: err}
+	}
+}
+
+// compareMsg carries a completed model comparison.
+type compareMsg struct {
+	results []app.CompareResult
+	prompt  string
+	err     error
+}
+
+// compareCmd runs the same prompt against several models off the UI
+// goroutine. It is read-only and restores the main conversation afterwards.
+func compareCmd(a *app.App, prompt string) tea.Cmd {
+	return func() tea.Msg {
+		models := a.ComparisonModels(3)
+		if len(models) == 0 {
+			return compareMsg{err: fmt.Errorf("no models configured")}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+		return compareMsg{results: a.Compare(ctx, prompt, models), prompt: prompt}
+	}
+}
+
+// benchMsg carries a completed benchmark run.
+type benchMsg struct {
+	result bench.Result
+	path   string
+	err    error
+}
+
+func benchCmd(a *app.App, model bool) tea.Cmd {
+	return func() tea.Msg {
+		timeout := 3 * time.Minute
+		if model {
+			timeout = 20 * time.Minute
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		res, err := a.RunBenchmark(ctx, model)
+		if err != nil {
+			return benchMsg{err: err}
+		}
+		p, serr := a.SaveBenchmark(res)
+		return benchMsg{result: res, path: p, err: serr}
+	}
+}
+
+// verifyMsg carries a completed verification back to the UI.
+type verifyMsg struct {
+	report *verify.Report
+	err    error
+}
+
+// verifyCmd runs the test/repair engine off the UI goroutine. Repair tool
+// calls still route through the approval bridge.
+func verifyCmd(a *app.App, fix bool, task string, max int) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+		defer cancel()
+		rep, err := a.Verify(ctx, fix, task, max, nil)
+		return verifyMsg{report: rep, err: err}
 	}
 }
 
@@ -110,6 +175,13 @@ func (m *Model) executeSlash(raw string) tea.Cmd {
 	case "map":
 		m.notice(m.app.MapText())
 
+	case "deps":
+		target := ""
+		if len(cmd.Args) > 0 {
+			target = cmd.Args[0]
+		}
+		m.notice(m.app.DependencyReport(target))
+
 	case "diff":
 		ctx, cancel := m.bg()
 		defer cancel()
@@ -146,6 +218,90 @@ func (m *Model) executeSlash(raw string) tea.Cmd {
 
 	case "recover":
 		m.runRecover()
+
+	case "verify":
+		if m.verifying {
+			m.errored("a verification is already running")
+			return nil
+		}
+		fix := false
+		max := 2
+		var taskParts []string
+		for _, arg := range cmd.Args {
+			switch {
+			case arg == "fix":
+				fix = true
+			case strings.HasPrefix(arg, "max="):
+				fmt.Sscanf(strings.TrimPrefix(arg, "max="), "%d", &max)
+			default:
+				taskParts = append(taskParts, arg)
+			}
+		}
+		task := strings.Join(taskParts, " ")
+		if task == "" {
+			task = "verify the workspace"
+		}
+		m.verifying = true
+		m.state = "verifying"
+		m.activityAdd("verify: starting")
+		return verifyCmd(m.app, fix, task, max)
+
+	case "memory":
+		return m.runMemory(cmd.Args)
+
+	case "benchmark":
+		sub := "history"
+		if len(cmd.Args) > 0 {
+			sub = cmd.Args[0]
+		}
+		switch sub {
+		case "run", "model":
+			if m.benchmarking {
+				m.errored("a benchmark is already running")
+				return nil
+			}
+			m.benchmarking = true
+			m.state = "benchmarking"
+			return benchCmd(m.app, sub == "model")
+		case "history":
+			list, err := m.app.BenchmarkHistory()
+			if err != nil {
+				m.errored(err.Error())
+				return nil
+			}
+			if len(list) == 0 {
+				m.notice("no benchmark results yet; run /benchmark run")
+				return nil
+			}
+			var b strings.Builder
+			for i, r := range list {
+				if i >= 8 {
+					break
+				}
+				fmt.Fprintf(&b, "%s  %-13s %-24s completion %.0f%%  pass %.0f%%\n",
+					r.StartedAt.Local().Format("2006-01-02 15:04"), r.Suite, r.Model,
+					r.Aggregate.CompletionRate*100, r.Aggregate.TestPassRate*100)
+			}
+			m.notice(strings.TrimRight(b.String(), "\n"))
+		default:
+			m.errored("usage: /benchmark [run|model|history]")
+		}
+
+	case "compare":
+		prompt := strings.Join(cmd.Args, " ")
+		if strings.TrimSpace(prompt) == "" {
+			m.errored("usage: /compare <prompt>")
+			return nil
+		}
+		if m.comparing || m.streaming {
+			m.errored("a model run is already active")
+			return nil
+		}
+		m.comparing = true
+		m.state = "comparing"
+		m.items = append(m.items, chatItem{kind: "user", text: "/compare " + prompt, at: time.Now()})
+		m.renderItems()
+		return compareCmd(m.app, prompt)
 
 	case "team":
 		task := strings.Join(cmd.Args, " ")
@@ -384,6 +540,123 @@ func (m *Model) runRecover() {
 			return refreshIndexCmd(m.app)
 		},
 	}
+}
+
+func (m *Model) runMemory(args []string) tea.Cmd {
+	if m.app.Memory == nil {
+		m.errored("project memory is unavailable")
+		return nil
+	}
+	ctx, cancel := m.bg()
+	defer cancel()
+	sub := "list"
+	if len(args) > 0 {
+		sub = args[0]
+	}
+	rest := args[1:]
+	switch sub {
+	case "list":
+		entries, err := m.app.Memory.List(ctx, memory.Filter{Limit: 30})
+		if err != nil {
+			m.errored(err.Error())
+		} else {
+			m.notice(formatMemories(entries))
+		}
+	case "add":
+		if len(rest) < 2 {
+			m.errored("usage: /memory add <kind> <text>")
+			return nil
+		}
+		kind := memory.Kind(strings.ToLower(rest[0]))
+		if !memory.ValidKind(kind) {
+			m.errored("invalid kind; use decision, convention, dependency, instruction, task_summary, or issue")
+			return nil
+		}
+		content := strings.Join(rest[1:], " ")
+		e, err := m.app.Memory.Add(ctx, memory.Entry{
+			Kind: kind, Content: content, Provenance: "user", Source: "tui",
+			Confidence: 0.9, Status: memory.StatusConfirmed,
+		})
+		if err != nil {
+			m.errored(err.Error())
+		} else {
+			m.notice("stored " + e.ID + " (" + string(kind) + ")")
+		}
+	case "search":
+		if len(rest) == 0 {
+			m.errored("usage: /memory search <text>")
+			return nil
+		}
+		entries, err := m.app.Memory.Search(ctx, strings.Join(rest, " "), 20)
+		if err != nil {
+			m.errored(err.Error())
+		} else {
+			m.notice(formatMemories(entries))
+		}
+	case "confirm", "reject", "delete":
+		if len(rest) == 0 {
+			m.errored("usage: /memory " + sub + " <id>")
+			return nil
+		}
+		var err error
+		switch sub {
+		case "confirm":
+			err = m.app.Memory.Confirm(ctx, rest[0])
+		case "reject":
+			err = m.app.Memory.Reject(ctx, rest[0])
+		case "delete":
+			err = m.app.Memory.Delete(ctx, rest[0])
+		}
+		if err != nil {
+			m.errored(err.Error())
+		} else {
+			m.notice(sub + "ed " + rest[0])
+		}
+	case "correct":
+		if len(rest) < 2 {
+			m.errored("usage: /memory correct <id> <text>")
+			return nil
+		}
+		if err := m.app.Memory.Correct(ctx, rest[0], strings.Join(rest[1:], " "), 0.95); err != nil {
+			m.errored(err.Error())
+		} else {
+			m.notice("corrected " + rest[0])
+		}
+	case "context":
+		text, err := m.app.Memory.ContextText(ctx, 2000)
+		if err != nil {
+			m.errored(err.Error())
+		} else if text == "" {
+			m.notice("no confirmed project memory yet")
+		} else {
+			m.notice(text)
+		}
+	default:
+		m.errored("usage: /memory [list|add <kind> <text>|search <q>|confirm <id>|reject <id>|correct <id> <text>|delete <id>|context]")
+	}
+	return m.memoryCountsCmd()
+}
+
+func formatMemories(list []memory.Entry) string {
+	if len(list) == 0 {
+		return "no memory entries"
+	}
+	var b strings.Builder
+	for _, e := range list {
+		mark := " "
+		switch e.Status {
+		case memory.StatusConfirmed:
+			mark = "✓"
+		case memory.StatusProposed:
+			mark = "?"
+		case memory.StatusRejected:
+			mark = "✗"
+		}
+		fmt.Fprintf(&b, "%s %s [%s %s %.2f] %s\n   from %s · %s\n",
+			mark, e.ID, e.Kind, e.Status, e.Confidence, truncate(e.Content, 160),
+			e.Provenance, e.UpdatedAt.Local().Format("2006-01-02 15:04"))
+	}
+	return strings.TrimRight(b.String(), "\n")
 }
 
 func (m *Model) runResume(args []string) {

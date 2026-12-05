@@ -10,7 +10,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -19,6 +18,7 @@ import (
 	"github.com/nimcode/nimcode/internal/config"
 	"github.com/nimcode/nimcode/internal/gitx"
 	"github.com/nimcode/nimcode/internal/logx"
+	"github.com/nimcode/nimcode/internal/memory"
 	"github.com/nimcode/nimcode/internal/permissions"
 	"github.com/nimcode/nimcode/internal/review"
 	"github.com/nimcode/nimcode/internal/sessions"
@@ -81,7 +81,7 @@ func newRoot() *cobra.Command {
 	pf.StringVar(&fl.logLevel, "log-level", "", "log level: debug, info, warn, error")
 	pf.IntVar(&fl.maxSteps, "max-steps", 0, "maximum agent steps per task")
 
-	root.AddCommand(newRun(), newTeam(), newReviewCmd(), newInit(), newConfigCmd(), newDoctor(), newSessions(), newVersion())
+	root.AddCommand(newRun(), newTeam(), newReviewCmd(), newVerifyCmd(), newMemoryCmd(), newBenchmarkCmd(), newCompareCmd(), newDepsCmd(), newInit(), newConfigCmd(), newDoctor(), newSessions(), newVersion())
 	return root
 }
 
@@ -90,7 +90,7 @@ func newVersion() *cobra.Command {
 		Use:   "version",
 		Short: "Print the version",
 		Run: func(cmd *cobra.Command, args []string) {
-			fmt.Fprintf(cmd.OutOrStdout(), "NimCode %s\n", version.Version)
+			fmt.Fprintln(cmd.OutOrStdout(), version.Info())
 		},
 	}
 }
@@ -134,7 +134,7 @@ func runTeam(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	setupLogging(cfg)
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), terminationSignals()...)
 	defer stop()
 
 	a, err := app.New(ctx, cfg, permissions.PolicyApprover{Auto: cfg.AutoApprove})
@@ -208,6 +208,277 @@ func newReviewCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&noModel, "no-model", false, "deterministic rules only")
 	return cmd
+}
+
+func newVerifyCmd() *cobra.Command {
+	var fix bool
+	var maxIter int
+	cmd := &cobra.Command{
+		Use:   "verify",
+		Short: "Run the project's tests and optionally repair failures",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, err := resolveConfig(cmd)
+			if err != nil {
+				return err
+			}
+			setupLogging(cfg)
+			ctx, stop := signal.NotifyContext(context.Background(), terminationSignals()...)
+			defer stop()
+			a, err := app.New(ctx, cfg, permissions.PolicyApprover{Auto: cfg.AutoApprove})
+			if err != nil {
+				return err
+			}
+			defer a.Close()
+			task := strings.Join(args, " ")
+			if task == "" {
+				task = "verify the workspace"
+			}
+			rep, err := a.Verify(ctx, fix, task, maxIter, func(ev agent.Event) {
+				if ev.Kind == agent.EventText {
+					fmt.Fprint(cmd.OutOrStdout(), ev.Text)
+				} else if ev.Kind == agent.EventNotice {
+					fmt.Fprintln(cmd.ErrOrStderr(), ev.Text)
+				}
+			})
+			if rep != nil {
+				fmt.Fprintln(cmd.OutOrStdout(), rep.Render())
+			}
+			if err != nil {
+				return err
+			}
+			if rep == nil || !rep.Success {
+				return errors.New("verification failed")
+			}
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&fix, "fix", false, "attempt bounded automatic repair of failures")
+	cmd.Flags().IntVar(&maxIter, "max-iterations", 2, "maximum repair iterations (1-5)")
+	return cmd
+}
+
+func newMemoryCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "memory",
+		Short: "Inspect and manage persistent project memory",
+	}
+	withStore := func(fn func(cmd *cobra.Command, st *memory.Store) error) func(*cobra.Command, []string) error {
+		return func(c *cobra.Command, args []string) error {
+			cfg, err := resolveConfig(c)
+			if err != nil {
+				return err
+			}
+			st, err := memory.Open(filepath.Join(cfg.DataDir(), "memory.db"))
+			if err != nil {
+				return err
+			}
+			defer st.Close()
+			return fn(c, st)
+		}
+	}
+	list := &cobra.Command{Use: "list", Short: "List memory entries", RunE: withStore(func(c *cobra.Command, st *memory.Store) error {
+		entries, err := st.List(context.Background(), memory.Filter{Limit: 50})
+		if err != nil {
+			return err
+		}
+		printMemories(c, entries)
+		return nil
+	})}
+	add := &cobra.Command{Use: "add <kind> <text>", Short: "Add a confirmed memory", Args: cobra.MinimumNArgs(2), RunE: withStore(func(c *cobra.Command, st *memory.Store) error {
+		kind := memory.Kind(strings.ToLower(c.Flags().Arg(0)))
+		if !memory.ValidKind(kind) {
+			return fmt.Errorf("invalid kind %q", kind)
+		}
+		text := strings.Join(c.Flags().Args()[1:], " ")
+		e, err := st.Add(context.Background(), memory.Entry{Kind: kind, Content: text, Provenance: "user", Source: "cli", Confidence: 0.9, Status: memory.StatusConfirmed})
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(c.OutOrStdout(), "stored", e.ID)
+		return nil
+	})}
+	search := &cobra.Command{Use: "search <query>", Short: "Search memory", Args: cobra.ExactArgs(1), RunE: withStore(func(c *cobra.Command, st *memory.Store) error {
+		entries, err := st.Search(context.Background(), c.Flags().Arg(0), 30)
+		if err != nil {
+			return err
+		}
+		printMemories(c, entries)
+		return nil
+	})}
+	confirm := &cobra.Command{Use: "confirm <id>", Short: "Trust a proposed memory", Args: cobra.ExactArgs(1), RunE: withStore(func(c *cobra.Command, st *memory.Store) error {
+		if err := st.Confirm(context.Background(), c.Flags().Arg(0)); err != nil {
+			return err
+		}
+		fmt.Fprintln(c.OutOrStdout(), "confirmed", c.Flags().Arg(0))
+		return nil
+	})}
+	reject := &cobra.Command{Use: "reject <id>", Short: "Reject a memory", Args: cobra.ExactArgs(1), RunE: withStore(func(c *cobra.Command, st *memory.Store) error {
+		if err := st.Reject(context.Background(), c.Flags().Arg(0)); err != nil {
+			return err
+		}
+		fmt.Fprintln(c.OutOrStdout(), "rejected", c.Flags().Arg(0))
+		return nil
+	})}
+	del := &cobra.Command{Use: "delete <id>", Short: "Delete a memory", Args: cobra.ExactArgs(1), RunE: withStore(func(c *cobra.Command, st *memory.Store) error {
+		if err := st.Delete(context.Background(), c.Flags().Arg(0)); err != nil {
+			return err
+		}
+		fmt.Fprintln(c.OutOrStdout(), "deleted", c.Flags().Arg(0))
+		return nil
+	})}
+	correct := &cobra.Command{Use: "correct <id> <text>", Short: "Correct a memory and confirm it", Args: cobra.MinimumNArgs(2), RunE: withStore(func(c *cobra.Command, st *memory.Store) error {
+		args := c.Flags().Args()
+		if err := st.Correct(context.Background(), args[0], strings.Join(args[1:], " "), 0.95); err != nil {
+			return err
+		}
+		fmt.Fprintln(c.OutOrStdout(), "corrected", args[0])
+		return nil
+	})}
+	contextCmd := &cobra.Command{Use: "context", Short: "Print the memory injected into prompts", RunE: withStore(func(c *cobra.Command, st *memory.Store) error {
+		text, err := st.ContextText(context.Background(), 2000)
+		if err != nil {
+			return err
+		}
+		if text == "" {
+			fmt.Fprintln(c.OutOrStdout(), "no confirmed project memory")
+			return nil
+		}
+		fmt.Fprint(c.OutOrStdout(), text)
+		return nil
+	})}
+	cmd.AddCommand(list, add, search, confirm, reject, del, correct, contextCmd)
+	return cmd
+}
+
+func printMemories(c *cobra.Command, entries []memory.Entry) {
+	if len(entries) == 0 {
+		fmt.Fprintln(c.OutOrStdout(), "no memory entries")
+		return
+	}
+	for _, e := range entries {
+		fmt.Fprintf(c.OutOrStdout(), "%s [%s %s %.2f] %s\n  from %s · %s\n",
+			e.ID, e.Kind, e.Status, e.Confidence, e.Content, e.Provenance, e.UpdatedAt.Local().Format("2006-01-02 15:04"))
+	}
+}
+
+func newBenchmarkCmd() *cobra.Command {
+	var modelSuite bool
+	var noSave bool
+	cmd := &cobra.Command{
+		Use:   "benchmark",
+		Short: "Run repeatable benchmark suites",
+		Long:  "Run the deterministic engine benchmark, or the real-model suite with --model. Results are persisted.",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, err := resolveConfig(cmd)
+			if err != nil {
+				return err
+			}
+			setupLogging(cfg)
+			ctx, stop := signal.NotifyContext(context.Background(), terminationSignals()...)
+			defer stop()
+			a, err := app.New(ctx, cfg, permissions.PolicyApprover{Auto: true})
+			if err != nil {
+				return err
+			}
+			defer a.Close()
+			runCtx, cancel := context.WithTimeout(ctx, 20*time.Minute)
+			defer cancel()
+			res, err := a.RunBenchmark(runCtx, modelSuite)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintln(cmd.OutOrStdout(), res.Render())
+			if !noSave {
+				p, err := a.SaveBenchmark(res)
+				if err != nil {
+					return err
+				}
+				fmt.Fprintln(cmd.OutOrStdout(), "saved:", p)
+			}
+			if res.Aggregate.CompletionRate < 1 {
+				return errors.New("benchmark tasks did not all complete")
+			}
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&modelSuite, "model", false, "run the real-model suite (requires an API key)")
+	cmd.Flags().BoolVar(&noSave, "no-save", false, "do not persist the result")
+	return cmd
+}
+
+func newCompareCmd() *cobra.Command {
+	var models string
+	cmd := &cobra.Command{
+		Use:   "compare <prompt>",
+		Short: "Compare models on the same prompt",
+		Long:  "Ask the same prompt of several models with tools disabled and show each answer with latency and token usage.",
+		Args:  cobra.MinimumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, err := resolveConfig(cmd)
+			if err != nil {
+				return err
+			}
+			setupLogging(cfg)
+			ctx, stop := signal.NotifyContext(context.Background(), terminationSignals()...)
+			defer stop()
+			a, err := app.New(ctx, cfg, permissions.PolicyApprover{Auto: false})
+			if err != nil {
+				return err
+			}
+			defer a.Close()
+			var list []string
+			if strings.TrimSpace(models) != "" {
+				for _, m := range strings.Split(models, ",") {
+					if m = strings.TrimSpace(m); m != "" {
+						list = append(list, m)
+					}
+				}
+			} else {
+				list = a.ComparisonModels(3)
+			}
+			results := a.Compare(ctx, strings.Join(args, " "), list)
+			if len(results) == 0 {
+				return errors.New("no models to compare")
+			}
+			for _, r := range results {
+				fmt.Fprintf(cmd.OutOrStdout(), "\n=== %s ===\n", r.Model)
+				if r.Err != nil {
+					fmt.Fprintf(cmd.OutOrStdout(), "FAILED: %v\n", r.Err)
+					continue
+				}
+				fmt.Fprintln(cmd.OutOrStdout(), strings.TrimRight(r.Text, "\n"))
+				fmt.Fprintf(cmd.OutOrStdout(), "(%s, ttft %s, %d in / %d out)\n",
+					r.Duration.Round(time.Millisecond), r.TTFT.Round(time.Millisecond), r.TokensIn, r.TokensOut)
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&models, "models", "", "comma-separated model list (default: current plus configured)")
+	return cmd
+}
+
+func newDepsCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "deps [file]",
+		Short: "Show dependency graph, impact, and related tests",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, err := resolveConfig(cmd)
+			if err != nil {
+				return err
+			}
+			a, err := app.New(context.Background(), cfg, permissions.PolicyApprover{Auto: false})
+			if err != nil {
+				return err
+			}
+			defer a.Close()
+			target := ""
+			if len(args) > 0 {
+				target = args[0]
+			}
+			fmt.Fprintln(cmd.OutOrStdout(), a.DependencyReport(target))
+			return nil
+		},
+	}
 }
 
 func newInit() *cobra.Command {
@@ -494,7 +765,7 @@ func runHeadless(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	setupLogging(cfg)
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), terminationSignals()...)
 	defer stop()
 
 	approver := permissions.PolicyApprover{Auto: cfg.AutoApprove}

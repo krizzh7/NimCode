@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="380" viewBox="0 0 1100 380" role="img" aria-label="NimCode specialist orchestration">
+  <rect width="1100" height="380" fill="#1e1e2e"/>
+  <text x="50" y="66" font-family="ui-monospace, Menlo, monospace" font-size="28" font-weight="700" fill="#cdd6f4">Specialist orchestration</text>
+  <text x="50" y="94" font-family="ui-monospace, Menlo, monospace" font-size="14" fill="#7f849c">Sequential by design: no two agents modify the workspace at once</text>
+  <g font-family="ui-monospace, Menlo, monospace">
+    <g>
+      <rect x="50" y="140" width="180" height="120" rx="14" fill="#313244" stroke="#89b4fa"/>
+      <text x="70" y="176" font-size="17" fill="#89b4fa" font-weight="700">architect</text>
+      <text x="70" y="202" font-size="12" fill="#a6adc8">mode: plan (read-only)</text>
+      <text x="70" y="222" font-size="12" fill="#a6adc8">bounded steps</text>
+      <text x="70" y="242" font-size="12" fill="#a6adc8">completion: real plan</text>
+    </g>
+    <path d="M232 200 h34" stroke="#6c7086" stroke-width="2" marker-end="url(#ar)"/>
+    <g>
+      <rect x="268" y="140" width="180" height="120" rx="14" fill="#313244" stroke="#a6e3a1"/>
+      <text x="288" y="176" font-size="17" fill="#a6e3a1" font-weight="700">developer</text>
+      <text x="288" y="202" font-size="12" fill="#a6adc8">mode: agent</text>
+      <text x="288" y="222" font-size="12" fill="#a6adc8">tools + permissions</text>
+      <text x="288" y="242" font-size="12" fill="#a6adc8">fallback before output</text>
+    </g>
+    <path d="M450 200 h34" stroke="#6c7086" stroke-width="2" marker-end="url(#ar)"/>
+    <g>
+      <rect x="486" y="140" width="180" height="120" rx="14" fill="#313244" stroke="#f9e2af"/>
+      <text x="506" y="176" font-size="17" fill="#f9e2af" font-weight="700">reviewer</text>
+      <text x="506" y="202" font-size="12" fill="#a6adc8">mode: review</text>
+      <text x="506" y="222" font-size="12" fill="#a6adc8">independent model</text>
+      <text x="506" y="242" font-size="12" fill="#a6adc8">validated findings</text>
+    </g>
+    <path d="M668 200 h34" stroke="#6c7086" stroke-width="2" marker-end="url(#ar)"/>
+    <g>
+      <rect x="704" y="140" width="180" height="120" rx="14" fill="#313244" stroke="#94e2d5"/>
+      <text x="724" y="176" font-size="17" fill="#94e2d5" font-weight="700">testing</text>
+      <text x="724" y="202" font-size="12" fill="#a6adc8">mode: agent</text>
+      <text x="724" y="222" font-size="12" fill="#a6adc8">executes tests</text>
+      <text x="724" y="242" font-size="12" fill="#a6adc8">repairs within limits</text>
+    </g>
+    <path d="M886 200 h34" stroke="#6c7086" stroke-width="2" marker-end="url(#ar)"/>
+    <g>
+      <rect x="922" y="140" width="128" height="120" rx="14" fill="#313244" stroke="#f38ba8"/>
+      <text x="942" y="176" font-size="17" fill="#f38ba8" font-weight="700">security</text>
+      <text x="942" y="202" font-size="12" fill="#a6adc8">mode: ask</text>
+      <text x="942" y="222" font-size="12" fill="#a6adc8">read-only audit</text>
+    </g>
+    <text x="50" y="320" font-size="13" fill="#a6adc8">Per stage: provider · model · fallback_models · max_steps · token_budget · structured output</text>
+    <text x="50" y="344" font-size="13" fill="#a6adc8">Conflict detection runs across stages before any parallel modification is allowed.</text>
+  </g>
+  <defs>
+    <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#6c7086"/></marker>
+  </defs>
+</svg>

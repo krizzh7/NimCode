@@ -30,10 +30,22 @@ const (
 
 // Stage is one specialist step.
 type Stage struct {
-	Role       Role
-	Title      string
-	Mode       agent.Mode
-	MaxSteps   int
+	Role     Role
+	Title    string
+	Mode     agent.Mode
+	MaxSteps int
+	// Provider and Model select the backend for this stage. Empty values use
+	// the session defaults. FallbackModels are tried in order when a model
+	// fails before producing any text or tool call.
+	Provider       string
+	Model          string
+	FallbackModels []string
+	// TokenBudget bounds input+output tokens for the stage (0 = unbounded).
+	TokenBudget int
+	// RequiresTools marks stages that need tool calling to do their job.
+	RequiresTools bool
+	// Structured requests provider-native JSON output when supported.
+	Structured bool
 	Prompt     func(task string, prior []Output) string
 	Completion func(Output) error
 }
@@ -59,10 +71,14 @@ type StageRequest struct {
 
 // StageResult is what a Runner returns.
 type StageResult struct {
-	Text      string
-	ToolCalls int
-	Files     []string
-	Duration  time.Duration
+	Text         string
+	ToolCalls    int
+	Files        []string
+	Duration     time.Duration
+	Model        string
+	InputTokens  int
+	OutputTokens int
+	Notes        []string
 }
 
 // Runner executes one stage. AgentRunner adapts the real agent; tests use a
@@ -139,7 +155,7 @@ func DefaultStages() []Stage {
 			},
 		},
 		{
-			Role: RoleDeveloper, Title: "Implement", Mode: agent.ModeAgent, MaxSteps: 14,
+			Role: RoleDeveloper, Title: "Implement", Mode: agent.ModeAgent, MaxSteps: 14, RequiresTools: true,
 			Prompt: func(task string, prior []Output) string {
 				return "As the developer, implement the task using the architect's plan.\n" +
 					"Make focused changes, then verify with the project's build or tests when practical.\n\n" +
@@ -155,7 +171,7 @@ func DefaultStages() []Stage {
 			},
 		},
 		{
-			Role: RoleTester, Title: "Verify", Mode: agent.ModeAgent, MaxSteps: 10,
+			Role: RoleTester, Title: "Verify", Mode: agent.ModeAgent, MaxSteps: 10, RequiresTools: true,
 			Prompt: func(task string, prior []Output) string {
 				return "As the testing specialist, run the project's tests and build for this workspace.\n" +
 					"Fix only failures caused by the task. Report commands run and their outcomes.\n\nTask: " + task +
