@@ -141,7 +141,7 @@ func (s *Set) Tools(scrub []string, timeout time.Duration, workdir string) []too
 					},
 				},
 			},
-			Class: permissions.ClassExec,
+			Class: permissions.ClassExec, Owner: "plugin:" + plug.Name,
 			Run: func(ctx context.Context, args map[string]any) (tools.Result, error) {
 				input, _ := args["input"].(string)
 				return run(ctx, plug, input, scrub, timeout, workdir)

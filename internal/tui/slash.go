@@ -396,16 +396,56 @@ func (m *Model) executeSlash(raw string) tea.Cmd {
 		}
 
 	case "plugins":
-		if m.app.Plugins == nil || m.app.Plugins.Count() == 0 {
-			m.notice("no plugins loaded\nEnable with plugins.enabled: true and add executables under .nimcode/plugins/")
-			return nil
+		sub := "list"
+		if len(cmd.Args) > 0 {
+			sub = cmd.Args[0]
 		}
-		var b strings.Builder
-		fmt.Fprintf(&b, "%d plugins (tools are permission-gated):\n", m.app.Plugins.Count())
-		for _, pl := range m.app.Plugins.List() {
-			fmt.Fprintf(&b, "  %-24s %s\n", "plugin_"+pl.Name, pl.Description)
+		switch sub {
+		case "list":
+			if m.app.Plugins == nil || m.app.Plugins.Count() == 0 {
+				m.notice("no plugins loaded\nEnable with plugins.enabled: true and add executables under .nimcode/plugins/")
+				return nil
+			}
+			var b strings.Builder
+			fmt.Fprintf(&b, "%d plugins (tools are permission-gated):\n", m.app.Plugins.Count())
+			for _, pl := range m.app.Plugins.List() {
+				fmt.Fprintf(&b, "  %-24s %s\n", "plugin_"+pl.Name, pl.Description)
+			}
+			m.notice(strings.TrimRight(b.String(), "\n"))
+		case "add":
+			if len(cmd.Args) < 2 {
+				m.errored("usage: /plugins add <path-to-executable>")
+				return nil
+			}
+			dst, err := m.app.AddPlugin(cmd.Args[1])
+			if err != nil {
+				m.errored(err.Error())
+			} else {
+				note := "installed " + dst
+				if !m.app.Cfg.Plugins.Enabled {
+					note += "\nplugins are disabled; set plugins.enabled: true to load them"
+				}
+				m.notice(note)
+			}
+		case "remove":
+			if len(cmd.Args) < 2 {
+				m.errored("usage: /plugins remove <name>")
+				return nil
+			}
+			if err := m.app.RemovePlugin(cmd.Args[1]); err != nil {
+				m.errored(err.Error())
+			} else {
+				m.notice("removed plugin " + cmd.Args[1])
+			}
+		case "reload":
+			if err := m.app.ReloadPlugins(); err != nil {
+				m.errored(err.Error())
+			} else {
+				m.notice(fmt.Sprintf("reloaded %d plugin(s)", m.app.Plugins.Count()))
+			}
+		default:
+			m.errored("usage: /plugins [list|add <path>|remove <name>|reload]")
 		}
-		m.notice(strings.TrimRight(b.String(), "\n"))
 
 	case "mcp":
 		sub := "list"
