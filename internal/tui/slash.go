@@ -358,6 +358,152 @@ func (m *Model) executeSlash(raw string) tea.Cmd {
 			"\nprovider: " + m.app.Cfg.Provider + "  model: " + m.app.Cfg.Model +
 			"\nlicense: Apache-2.0\nhttps://github.com/krizzh7/NimCode")
 
+	case "skills":
+		if m.app.Skills == nil || m.app.Skills.Count() == 0 {
+			m.notice("no skills found\nAdd Markdown skills under .nimcode/skills/ or the data directory's skills/")
+			return nil
+		}
+		var b strings.Builder
+		fmt.Fprintf(&b, "%d skills:\n", m.app.Skills.Count())
+		for _, sk := range m.app.Skills.List() {
+			fmt.Fprintf(&b, "  %-24s %s\n", sk.Name, truncate(sk.Description, 80))
+		}
+		b.WriteString("\nActivate with /skill <name> for the next request.")
+		m.notice(strings.TrimRight(b.String(), "\n"))
+
+	case "skill":
+		if len(cmd.Args) == 0 {
+			m.errored("usage: /skill <name|off>")
+			return nil
+		}
+		if cmd.Args[0] == "off" {
+			m.app.ClearSkill()
+			m.notice("skill cleared")
+			return nil
+		}
+		if err := m.app.ActivateSkill(cmd.Args[0]); err != nil {
+			m.errored(err.Error())
+		} else {
+			m.notice("skill active for the next message: " + cmd.Args[0])
+		}
+
+	case "init":
+		p, err := m.app.InitProjectFile()
+		if err != nil {
+			m.errored(err.Error())
+		} else {
+			m.notice("created " + p + "\nEdit it to give NimCode project-specific guidance.")
+		}
+
+	case "plugins":
+		sub := "list"
+		if len(cmd.Args) > 0 {
+			sub = cmd.Args[0]
+		}
+		switch sub {
+		case "list":
+			if m.app.Plugins == nil || m.app.Plugins.Count() == 0 {
+				m.notice("no plugins loaded\nEnable with plugins.enabled: true and add executables under .nimcode/plugins/")
+				return nil
+			}
+			var b strings.Builder
+			fmt.Fprintf(&b, "%d plugins (tools are permission-gated):\n", m.app.Plugins.Count())
+			for _, pl := range m.app.Plugins.List() {
+				fmt.Fprintf(&b, "  %-24s %s\n", "plugin_"+pl.Name, pl.Description)
+			}
+			m.notice(strings.TrimRight(b.String(), "\n"))
+		case "add":
+			if len(cmd.Args) < 2 {
+				m.errored("usage: /plugins add <path-to-executable>")
+				return nil
+			}
+			dst, err := m.app.AddPlugin(cmd.Args[1])
+			if err != nil {
+				m.errored(err.Error())
+			} else {
+				note := "installed " + dst
+				if !m.app.Cfg.Plugins.Enabled {
+					note += "\nplugins are disabled; set plugins.enabled: true to load them"
+				}
+				m.notice(note)
+			}
+		case "remove":
+			if len(cmd.Args) < 2 {
+				m.errored("usage: /plugins remove <name>")
+				return nil
+			}
+			if err := m.app.RemovePlugin(cmd.Args[1]); err != nil {
+				m.errored(err.Error())
+			} else {
+				m.notice("removed plugin " + cmd.Args[1])
+			}
+		case "reload":
+			if err := m.app.ReloadPlugins(); err != nil {
+				m.errored(err.Error())
+			} else {
+				m.notice(fmt.Sprintf("reloaded %d plugin(s)", m.app.Plugins.Count()))
+			}
+		default:
+			m.errored("usage: /plugins [list|add <path>|remove <name>|reload]")
+		}
+
+	case "mcp":
+		sub := "list"
+		if len(cmd.Args) > 0 {
+			sub = cmd.Args[0]
+		}
+		switch sub {
+		case "list":
+			names := m.app.MCPServers()
+			if len(names) == 0 {
+				m.notice("no MCP servers running\nAdd one with /mcp add <name> <command> [args...]")
+			} else {
+				m.notice("MCP servers:\n  " + strings.Join(names, "\n  "))
+			}
+		case "add":
+			if len(cmd.Args) < 3 {
+				m.errored("usage: /mcp add <name> <command> [args...]")
+				return nil
+			}
+			ctx, cancel := m.bg()
+			defer cancel()
+			if err := m.app.AddMCPServer(ctx, cmd.Args[1], cmd.Args[2], cmd.Args[3:], nil); err != nil {
+				m.errored(err.Error())
+			} else {
+				m.notice("MCP server " + cmd.Args[1] + " connected and saved")
+			}
+		case "auth":
+			if len(cmd.Args) < 2 {
+				m.errored("usage: /mcp auth <name>")
+				return nil
+			}
+			name := cmd.Args[1]
+			ch := make(chan tea.Msg, 4)
+			m.authCh = ch
+			a := m.app
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+				defer cancel()
+				err := a.AuthorizeMCPServer(ctx, name, func(u string) { ch <- mcpAuthURLMsg(u) })
+				ch <- mcpAuthDoneMsg{name: name, err: err}
+				close(ch)
+			}()
+			return waitAuthMsg(ch)
+
+		case "remove":
+			if len(cmd.Args) < 2 {
+				m.errored("usage: /mcp remove <name>")
+				return nil
+			}
+			if err := m.app.RemoveMCPServer(cmd.Args[1]); err != nil {
+				m.errored(err.Error())
+			} else {
+				m.notice("MCP server " + cmd.Args[1] + " removed")
+			}
+		default:
+			m.errored("usage: /mcp [list|add <name> <command> [args...]|auth <name>|remove <name>]")
+		}
+
 	case "resume":
 		m.runResume(cmd.Args)
 
@@ -882,4 +1028,21 @@ Permissions
   In Docker mode shell commands run in a disposable container that mounts
   only the workspace; otherwise they run on the host, unsandboxed.`)
 	m.notice(b.String())
+}
+
+type mcpAuthURLMsg string
+
+type mcpAuthDoneMsg struct {
+	name string
+	err  error
+}
+
+func waitAuthMsg(ch chan tea.Msg) tea.Cmd {
+	return func() tea.Msg {
+		msg, ok := <-ch
+		if !ok {
+			return mcpAuthDoneMsg{}
+		}
+		return msg
+	}
 }

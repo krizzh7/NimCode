@@ -22,6 +22,7 @@ import (
 	"github.com/nimcode/nimcode/internal/permissions"
 	"github.com/nimcode/nimcode/internal/review"
 	"github.com/nimcode/nimcode/internal/tools"
+	"github.com/nimcode/nimcode/internal/update"
 	"github.com/nimcode/nimcode/internal/version"
 )
 
@@ -93,7 +94,10 @@ type Model struct {
 	memoryConfirmed int
 	memoryProposed  int
 
+	authCh   chan tea.Msg
 	hotspots []hotspot
+	hoverID  string
+	panel    string
 	pulse    int
 	memMB    int64
 }
@@ -155,6 +159,7 @@ func (m *Model) Init() tea.Cmd {
 		m.approver.wait(),
 		m.gitInfoCmd(),
 		m.memoryCountsCmd(),
+		m.updateCheckCmd(),
 		tickCmd(),
 	)
 }
@@ -184,6 +189,23 @@ func (m *Model) gitInfoCmd() tea.Cmd {
 
 func refreshIndexCmd(a *app.App) tea.Cmd {
 	return func() tea.Msg { return indexMsg{err: a.RefreshIndex()} }
+}
+
+type updateMsg struct {
+	info update.Info
+	err  error
+}
+
+// updateCheckCmd checks for a newer release at most once per day. It never
+// blocks the UI and failures are silent.
+func (m *Model) updateCheckCmd() tea.Cmd {
+	a := m.app
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		info, err := update.CheckCached(ctx, nil, update.DefaultAPI, version.Version, update.DefaultCachePath(a.Cfg.DataDir()), 24*time.Hour)
+		return updateMsg{info: info, err: err}
+	}
 }
 
 func (m *Model) memoryCountsCmd() tea.Cmd {
@@ -266,6 +288,19 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case mcpAuthURLMsg:
+		m.notice("Open this URL to authorize MCP access:\n" + string(msg))
+		return m, waitAuthMsg(m.authCh)
+
+	case mcpAuthDoneMsg:
+		if msg.err != nil {
+			m.errored("MCP authorization: " + msg.err.Error())
+		} else if msg.name != "" {
+			m.notice("MCP server " + msg.name + " authorized")
+		}
+		m.authCh = nil
+		return m, nil
+
 	case benchMsg:
 		m.benchmarking = false
 		m.state = "idle"
@@ -327,7 +362,17 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case updateMsg:
+		if msg.err == nil && msg.info.Newer {
+			m.notice(fmt.Sprintf("Update available: NimCode %s (you have %s)\n%s", msg.info.Latest, msg.info.Current, msg.info.URL))
+		}
+		return m, nil
+
 	case tea.MouseMsg:
+		if msg.Action == tea.MouseActionMotion {
+			m.updateHover(msg.X, msg.Y)
+			return m, nil
+		}
 		if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft {
 			if cmd, ok := m.handleHotspot(msg.X, msg.Y); ok {
 				return m, cmd
@@ -360,6 +405,9 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	if m.confirm != nil {
 		return m, m.handleConfirmKey(msg)
+	}
+	if m.panel != "" {
+		return m, m.handlePanelKey(msg)
 	}
 
 	switch msg.String() {
@@ -778,6 +826,9 @@ func (m *Model) View() string {
 	case m.confirm != nil:
 		m.hotspots = nil
 		main = lipgloss.Place(m.width, m.vp.Height, lipgloss.Center, lipgloss.Center, m.confirmView())
+	case m.panel != "":
+		m.hotspots = nil
+		main = lipgloss.Place(m.width, m.vp.Height, lipgloss.Center, lipgloss.Center, m.panelView())
 	}
 	composer := m.composerView()
 	status := m.statusView()
@@ -829,7 +880,10 @@ func (m *Model) toggleSidebar() {
 
 // headerView renders the brand line.
 func (m *Model) headerView() string {
-	left := m.styles.Brand.Render("NimCode") + "  " + m.styles.Tagline.Render("Intelligence. Engineering. Inside your terminal.")
+	t := m.theme
+	tab := lipgloss.NewStyle().Foreground(lipgloss.Color(t.Accent2)).
+		Background(lipgloss.Color("#1A1030")).Bold(true).Padding(0, 1).Render("◆ NimCode")
+	ws := m.styles.Muted.Render("  " + shortPath(m.app.WS.Root))
 	conn := "ready"
 	dot := m.styles.ToolOK.Render("●")
 	if m.streaming {
@@ -842,13 +896,34 @@ func (m *Model) headerView() string {
 		conn = "approval"
 		dot = m.styles.Warn.Render("●")
 	}
-	right := m.styles.Meta.Render(m.app.Cfg.Model+" · "+m.app.Cfg.Provider+" ") + dot + " " + m.styles.Meta.Render(conn)
-	gap := m.width - lipgloss.Width(left) - lipgloss.Width(right) - 2
+	modelInfo := m.styles.Meta.Render(m.app.Cfg.Model+" · "+m.app.Cfg.Provider+" ") + dot + " " + m.styles.Meta.Render(conn)
+	ctrl := m.styles.Muted.Render("─  ") + m.styles.Accent.Render("□") + m.styles.Muted.Render("  ") + m.styles.ToolFail.Render("×")
+	left := tab + ws
+	gap := m.width - lipgloss.Width(left) - lipgloss.Width(modelInfo) - lipgloss.Width(ctrl) - 2
 	if gap < 1 {
 		gap = 1
 	}
-	line := left + strings.Repeat(" ", gap) + right
-	return m.styles.Header.Width(m.width).Render(line)
+	boxX := m.width - 4
+	quitX := m.width - 1
+	m.addHotspot("header-sidebar", boxX, 0, boxX+1, 1, func() tea.Cmd { m.toggleSidebar(); return nil })
+	m.addHotspot("header-quit", quitX, 0, quitX+1, 1, func() tea.Cmd { return tea.Quit })
+	return m.styles.Header.Width(m.width).Render(left + strings.Repeat(" ", gap) + modelInfo + "  " + ctrl)
+}
+
+func (m *Model) handlePanelKey(msg tea.KeyMsg) tea.Cmd {
+	switch msg.String() {
+	case "esc", "q":
+		m.panel = ""
+	case "a":
+		m.app.Perm.SetAuto(!m.app.Perm.Auto())
+	case "t":
+		m.nextTheme()
+	case "b":
+		m.toggleSidebar()
+	case "m":
+		m.cycleMode()
+	}
+	return nil
 }
 
 func (m *Model) composerView() string {

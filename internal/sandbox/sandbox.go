@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -52,6 +53,9 @@ type Runner struct {
 	MaxBytes int
 	Shell    string
 	Docker   DockerOptions
+	// ScrubEnv lists environment variable names removed from child processes
+	// (for example provider API keys that a build script must not inherit).
+	ScrubEnv []string
 }
 
 // Environment describes where a command would run, for approval prompts.
@@ -91,6 +95,7 @@ func (r *Runner) Run(ctx context.Context, command string) Result {
 
 	cmd := exec.CommandContext(rctx, name, args...)
 	cmd.Dir = r.Dir
+	cmd.Env = scrubEnv(os.Environ(), r.ScrubEnv)
 	// Cancellation must reach children, not just the shell.
 	configureProcess(cmd)
 	cmd.WaitDelay = 5 * time.Second
@@ -208,4 +213,28 @@ func (b *limitedBuffer) truncated() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.over
+}
+
+// scrubEnv removes named variables from an environment list.
+func scrubEnv(env []string, names []string) []string {
+	if len(names) == 0 {
+		return env
+	}
+	drop := make(map[string]bool, len(names))
+	for _, n := range names {
+		if n != "" {
+			drop[n] = true
+		}
+	}
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		name := kv
+		if i := strings.IndexByte(kv, '='); i >= 0 {
+			name = kv[:i]
+		}
+		if !drop[name] {
+			out = append(out, kv)
+		}
+	}
+	return out
 }

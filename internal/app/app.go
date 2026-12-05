@@ -20,45 +20,52 @@ import (
 	"github.com/nimcode/nimcode/internal/metrics"
 	"github.com/nimcode/nimcode/internal/orchestra"
 	"github.com/nimcode/nimcode/internal/permissions"
+	"github.com/nimcode/nimcode/internal/plugins"
+	"github.com/nimcode/nimcode/internal/project"
 	"github.com/nimcode/nimcode/internal/provider"
 	"github.com/nimcode/nimcode/internal/provider/openai"
 	"github.com/nimcode/nimcode/internal/recovery"
 	"github.com/nimcode/nimcode/internal/review"
 	"github.com/nimcode/nimcode/internal/sandbox"
 	"github.com/nimcode/nimcode/internal/sessions"
+	"github.com/nimcode/nimcode/internal/skills"
 	"github.com/nimcode/nimcode/internal/tools"
 	"github.com/nimcode/nimcode/internal/workspace"
 )
 
 // App is one running NimCode session.
 type App struct {
-	Cfg      *config.Config
-	Provider provider.Provider
-	WS       *workspace.Workspace
-	Perm     *permissions.Engine
-	Exec     *tools.Executor
-	Agent    *agent.Agent
-	Store    *sessions.Store
-	Metrics  *metrics.Metrics
-	Context  *ctxpkg.Manager
-	Index    *ctxpkg.Index
-	IndexErr error
-	Git      *gitx.Repo
-	Session  *sessions.Session
-	Approver permissions.Approver
-	Recovery *recovery.Engine
-	Team     *orchestra.Orchestrator
-	Memory   *memory.Store
+	Cfg        *config.Config
+	Provider   provider.Provider
+	WS         *workspace.Workspace
+	Perm       *permissions.Engine
+	Exec       *tools.Executor
+	Agent      *agent.Agent
+	Store      *sessions.Store
+	Metrics    *metrics.Metrics
+	Context    *ctxpkg.Manager
+	Index      *ctxpkg.Index
+	IndexErr   error
+	Git        *gitx.Repo
+	Session    *sessions.Session
+	Approver   permissions.Approver
+	Recovery   *recovery.Engine
+	Team       *orchestra.Orchestrator
+	mcpServers []mcpServer
+	Memory     *memory.Store
+	Skills     *skills.Set
+	Plugins    *plugins.Set
 
-	mu         sync.Mutex
-	idxMu      sync.RWMutex
-	recoveryMu sync.Mutex
-	lastTask   *recovery.Task
-	lastPlan   *recovery.Plan
-	saved      int
-	lastInput  int
-	lastOutput int
-	closed     bool
+	mu          sync.Mutex
+	idxMu       sync.RWMutex
+	recoveryMu  sync.Mutex
+	lastTask    *recovery.Task
+	lastPlan    *recovery.Plan
+	activeSkill string
+	saved       int
+	lastInput   int
+	lastOutput  int
+	closed      bool
 }
 
 // New builds the runtime. Indexing failures are recorded but do not prevent
@@ -82,6 +89,11 @@ func New(ctx context.Context, cfg *config.Config, approver permissions.Approver)
 	if repo, ok := gitx.Detect(ws.Root); ok {
 		a.Git = repo
 	}
+	skillSet, _ := skills.Load([]string{
+		filepath.Join(ws.Root, ".nimcode", "skills"),
+		filepath.Join(cfg.DataDir(), "skills"),
+	})
+	a.Skills = skillSet
 
 	a.Perm = permissions.NewEngine()
 	a.Perm.SetAuto(cfg.AutoApprove)
@@ -121,7 +133,13 @@ func New(ctx context.Context, cfg *config.Config, approver permissions.Approver)
 		ToolTimeout: 2 * time.Minute,
 		Exclude:     cfg.Exclude,
 	}
+	if cfg.APIKeyEnv != "" {
+		shell.ScrubEnv = []string{cfg.APIKeyEnv}
+	}
 	a.Agent = agent.New(prov, a.Exec, agent.ModeAgent, ws.Root)
+	if text, name, err := project.Load(ws.Root); err == nil && text != "" {
+		a.Agent.ProjectInstructions = "Project instructions (" + name + "):\n" + text
+	}
 	a.Agent.MaxSteps = cfg.MaxSteps
 	a.Agent.HistoryBudget = cfg.HistoryBudget
 	a.Agent.Context = a.Context
@@ -130,6 +148,12 @@ func New(ctx context.Context, cfg *config.Config, approver permissions.Approver)
 	team := orchestra.New(&orchestra.AgentRunner{Agent: a.Agent, Resolve: a.resolveProvider})
 	applyStageConfig(team.Stages, cfg.Team.Models)
 	a.Team = team
+	if cfg.Plugins.Enabled {
+		set, _ := plugins.Load(filepath.Join(ws.Root, ".nimcode", "plugins"))
+		a.Plugins = set
+		a.Exec.Extra = append(a.Exec.Extra, set.Tools([]string{cfg.APIKeyEnv}, 30*time.Second, ws.Root)...)
+	}
+	a.startMCPServers(ctx)
 
 	var store *sessions.Store
 	if cfg.Session.Encrypt {
@@ -269,7 +293,11 @@ func (a *App) Send(ctx context.Context, prompt string, em func(agent.Event)) err
 			}
 		}
 	}
-	err := a.Agent.Run(ctx, prompt, wrapped)
+	runPrompt := prompt
+	if skillPrompt := a.takeSkillPrompt(); skillPrompt != "" {
+		runPrompt = skillPrompt + "\n\nUser request:\n" + prompt
+	}
+	err := a.Agent.Run(ctx, runPrompt, wrapped)
 	if task != nil {
 		if err != nil {
 			plan, perr := task.Finish(false)
@@ -292,6 +320,59 @@ func (a *App) Send(ctx context.Context, prompt string, em func(agent.Event)) err
 		a.proposeTaskMemory(ctx, prompt)
 	}
 	return err
+}
+
+// ActivateSkill applies a skill to the next request.
+func (a *App) ActivateSkill(name string) error {
+	if a.Skills == nil {
+		return fmt.Errorf("skills are unavailable")
+	}
+	sk, ok := a.Skills.Get(name)
+	if !ok {
+		return fmt.Errorf("unknown skill %q", name)
+	}
+	a.mu.Lock()
+	a.activeSkill = sk.Name
+	a.mu.Unlock()
+	return nil
+}
+
+// ClearSkill removes a pending skill.
+func (a *App) ClearSkill() {
+	a.mu.Lock()
+	a.activeSkill = ""
+	a.mu.Unlock()
+}
+
+// ActiveSkill returns the skill waiting to be applied.
+func (a *App) ActiveSkill() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.activeSkill
+}
+
+func (a *App) takeSkillPrompt() string {
+	a.mu.Lock()
+	name := a.activeSkill
+	a.activeSkill = ""
+	a.mu.Unlock()
+	if name == "" || a.Skills == nil {
+		return ""
+	}
+	p, _ := a.Skills.Prompt(name)
+	return p
+}
+
+// InitProjectFile creates NIMCODE.md and loads it into the agent.
+func (a *App) InitProjectFile() (string, error) {
+	p, err := project.WriteTemplate(a.WS.Root)
+	if err != nil {
+		return "", err
+	}
+	if text, name, err := project.Load(a.WS.Root); err == nil && text != "" {
+		a.Agent.ProjectInstructions = "Project instructions (" + name + "):\n" + text
+	}
+	return p, nil
 }
 
 // injectMemory loads human-confirmed project memory into the agent prompt.
@@ -883,6 +964,7 @@ func (a *App) Close() error {
 		return nil
 	}
 	a.closed = true
+	a.closeMCPServers()
 	if a.Session != nil && a.Store != nil {
 		a.Session.Status = "closed"
 		_ = a.Store.Update(context.Background(), a.Session)

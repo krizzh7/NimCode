@@ -333,7 +333,10 @@ install -m 0755 nimcode ~/.local/bin/nimcode
 curl -fsSL https://raw.githubusercontent.com/krizzh7/NimCode/master/scripts/install.sh | sh
 ```
 
-It verifies the SHA-256 checksum and never executes the download. There is no
+It verifies the SHA-256 checksum and never executes the download. NimCode checks for a newer published release at most
+once per day (cached) and shows a notice in the TUI; set
+`NIMCODE_NO_UPDATE_CHECK=1` to disable it. An installed copy never updates
+itself. There is no
 public release yet, so this URL is not yet a working install path.
 
 **Windows:** download the `.zip` from a release, extract `nimcode.exe`, and add
