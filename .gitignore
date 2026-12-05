@@ -1,0 +1,10 @@
+/nimcode
+/dist
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+/coverage.out
+/tmp
+.nimcode/
+*.test
