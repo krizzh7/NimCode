@@ -93,3 +93,49 @@ func TestMCPServerEndToEnd(t *testing.T) {
 		t.Fatal("MCP tool bypassed schema validation")
 	}
 }
+
+func TestMCPRuntimeAddRemoveAndPersistence(t *testing.T) {
+	ctx := context.Background()
+	cfg := testConfig(t, "http://127.0.0.1:1")
+	a, err := New(ctx, cfg, permissions.PolicyApprover{Auto: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{"NIMCODE_FAKE_MCP": "1"}
+	if err := a.AddMCPServer(ctx, "dyn", os.Args[0], nil, env); err != nil {
+		t.Fatal(err)
+	}
+	out := a.Exec.Execute(ctx, tools.Call{ID: "d1", Name: "dyn_echo", Arguments: `{"text":"x"}`})
+	if out.Err != nil || !strings.Contains(out.Result.Output, "echo:x") {
+		t.Fatalf("runtime tool: %+v", out)
+	}
+	if err := a.AddMCPServer(ctx, "dyn", os.Args[0], nil, env); err == nil {
+		t.Fatal("duplicate server accepted")
+	}
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// A new session with the same data directory restores the server.
+	a2, err := New(ctx, cfg, permissions.PolicyApprover{Auto: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a2.Close()
+	restored := false
+	for _, name := range a2.MCPServers() {
+		if name == "dyn" {
+			restored = true
+		}
+	}
+	if !restored {
+		t.Fatalf("server not restored: %v", a2.MCPServers())
+	}
+	if err := a2.RemoveMCPServer("dyn"); err != nil {
+		t.Fatal(err)
+	}
+	out = a2.Exec.Execute(ctx, tools.Call{ID: "d2", Name: "dyn_echo", Arguments: `{}`})
+	if out.Err == nil {
+		t.Fatal("tool remained registered after removal")
+	}
+}

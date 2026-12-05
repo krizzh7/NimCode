@@ -2,10 +2,12 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -17,7 +19,13 @@ import (
 	"github.com/nimcode/nimcode/internal/tools"
 )
 
-// mcpServer is one running MCP server process.
+// persistedMCP is one entry in the runtime MCP registry.
+type persistedMCP struct {
+	Command string            `json:"command"`
+	Args    []string          `json:"args,omitempty"`
+	Env     map[string]string `json:"env,omitempty"`
+}
+
 type mcpServer struct {
 	name   string
 	client *mcp.Client
@@ -40,90 +48,178 @@ type stdio struct {
 
 func (s stdio) Read(p []byte) (int, error)  { return s.r.Read(p) }
 func (s stdio) Write(p []byte) (int, error) { return s.w.Write(p) }
-func (s stdio) Close() error {
-	_ = s.w.Close()
-	return s.r.Close()
+func (s stdio) Close() error                { _ = s.w.Close(); return s.r.Close() }
+
+func (a *App) mcpRegistryPath() string { return filepath.Join(a.Cfg.DataDir(), "mcp-servers.json") }
+
+func (a *App) loadMCPRegistry() map[string]persistedMCP {
+	reg := map[string]persistedMCP{}
+	data, err := os.ReadFile(a.mcpRegistryPath())
+	if err == nil {
+		_ = json.Unmarshal(data, &reg)
+	}
+	return reg
 }
 
-// startMCPServers starts every configured MCP server, discovers its tools, and
-// registers them with the executor. Failures are logged and skipped; they do
-// not prevent NimCode from starting.
+func (a *App) saveMCPRegistry(reg map[string]persistedMCP) error {
+	data, err := json.MarshalIndent(reg, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(a.mcpRegistryPath()), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(a.mcpRegistryPath(), data, 0o600)
+}
+
+// startMCPServers merges configured and persisted servers and starts them.
 func (a *App) startMCPServers(ctx context.Context) {
-	if a.Exec == nil || len(a.Cfg.MCP.Servers) == 0 {
+	if a.Exec == nil {
 		return
 	}
-	names := make([]string, 0, len(a.Cfg.MCP.Servers))
-	for name := range a.Cfg.MCP.Servers {
-		names = append(names, name)
+	reg := a.loadMCPRegistry()
+	for name, sc := range a.Cfg.MCP.Servers {
+		reg[name] = persistedMCP{Command: sc.Command, Args: sc.Args, Env: sc.Env}
+	}
+	if len(reg) == 0 {
+		return
+	}
+	_ = a.saveMCPRegistry(reg)
+	names := make([]string, 0, len(reg))
+	for n := range reg {
+		names = append(names, n)
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		sc := a.Cfg.MCP.Servers[name]
-		if strings.TrimSpace(sc.Command) == "" {
-			continue
+		s := reg[name]
+		if err := a.startMCPServer(ctx, name, s.Command, s.Args, s.Env); err != nil {
+			logx.Warn("mcp: server unavailable", "server", name, "error", err)
 		}
-		cmd := exec.Command(sc.Command, sc.Args...)
-		cmd.Env = os.Environ()
-		for k, v := range sc.Env {
-			cmd.Env = append(cmd.Env, k+"="+v)
-		}
-		stdin, err := cmd.StdinPipe()
-		if err != nil {
-			logx.Warn("mcp: stdin", "server", name, "error", err)
-			continue
-		}
-		stdout, err := cmd.StdoutPipe()
-		if err != nil {
-			logx.Warn("mcp: stdout", "server", name, "error", err)
-			continue
-		}
-		cmd.Stderr = io.Discard
-		if err := cmd.Start(); err != nil {
-			logx.Warn("mcp: start", "server", name, "error", err)
-			continue
-		}
-		client := mcp.New(stdio{r: stdout, w: stdin})
-		tctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		_, ierr := client.Initialize(tctx)
-		var listed []mcp.Tool
-		if ierr == nil {
-			listed, ierr = client.ListTools(tctx)
-		}
-		cancel()
-		if ierr != nil {
-			logx.Warn("mcp: handshake", "server", name, "error", ierr)
-			_ = client.Close()
-			_ = cmd.Process.Kill()
-			_ = cmd.Wait()
-			continue
-		}
-		for _, tl := range listed {
-			def := provider.ToolDef{
-				Name:        mcpToolName(name, tl.Name),
-				Description: strings.TrimSpace(tl.Description + " [MCP server: " + name + "]"),
-				Parameters:  tl.InputSchema,
-			}
-			cl, toolName := client, tl.Name
-			a.Exec.Extra = append(a.Exec.Extra, tools.ExternalTool{
-				Def:   def,
-				Class: permissions.ClassExec,
-				Run: func(ctx context.Context, args map[string]any) (tools.Result, error) {
-					text, isErr, err := cl.CallTool(ctx, toolName, args)
-					if err != nil {
-						return tools.Result{}, err
-					}
-					if isErr {
-						return tools.Result{Output: text}, fmt.Errorf("MCP tool %s reported an error", toolName)
-					}
-					return tools.Result{Output: text}, nil
-				},
-			})
-		}
-		a.mcpServers = append(a.mcpServers, mcpServer{name: name, client: client, cmd: cmd})
 	}
 }
 
-// closeMCPServers stops every MCP child process.
+// startMCPServer launches one server, discovers its tools, and registers them.
+func (a *App) startMCPServer(ctx context.Context, name, command string, args []string, env map[string]string) error {
+	if strings.TrimSpace(command) == "" {
+		return fmt.Errorf("command is empty")
+	}
+	for _, s := range a.mcpServers {
+		if s.name == name {
+			return fmt.Errorf("MCP server %q is already running", name)
+		}
+	}
+	cmd := exec.Command(command, args...)
+	cmd.Env = os.Environ()
+	for k, v := range env {
+		cmd.Env = append(cmd.Env, k+"="+v)
+	}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	cmd.Stderr = io.Discard
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	client := mcp.New(stdio{r: stdout, w: stdin})
+	tctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if _, err := client.Initialize(tctx); err != nil {
+		_ = client.Close()
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return err
+	}
+	listed, err := client.ListTools(tctx)
+	if err != nil {
+		_ = client.Close()
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return err
+	}
+	for _, tl := range listed {
+		def := provider.ToolDef{
+			Name:        mcpToolName(name, tl.Name),
+			Description: strings.TrimSpace(tl.Description + " [MCP server: " + name + "]"),
+			Parameters:  tl.InputSchema,
+		}
+		cl, toolName := client, tl.Name
+		a.Exec.Extra = append(a.Exec.Extra, tools.ExternalTool{
+			Def: def, Class: permissions.ClassExec, Owner: "mcp:" + name,
+			Run: func(ctx context.Context, args map[string]any) (tools.Result, error) {
+				text, isErr, err := cl.CallTool(ctx, toolName, args)
+				if err != nil {
+					return tools.Result{}, err
+				}
+				if isErr {
+					return tools.Result{Output: text}, fmt.Errorf("MCP tool %s reported an error", toolName)
+				}
+				return tools.Result{Output: text}, nil
+			},
+		})
+	}
+	a.mcpServers = append(a.mcpServers, mcpServer{name: name, client: client, cmd: cmd})
+	return nil
+}
+
+// AddMCPServer starts a server and persists it for future sessions.
+func (a *App) AddMCPServer(ctx context.Context, name, command string, args []string, env map[string]string) error {
+	name = strings.TrimSpace(name)
+	if name == "" || strings.ContainsAny(name, " \t/\\") {
+		return fmt.Errorf("invalid MCP server name %q", name)
+	}
+	if err := a.startMCPServer(ctx, name, command, args, env); err != nil {
+		return err
+	}
+	reg := a.loadMCPRegistry()
+	reg[name] = persistedMCP{Command: command, Args: args, Env: env}
+	return a.saveMCPRegistry(reg)
+}
+
+// RemoveMCPServer stops a server, unregisters its tools, and forgets it.
+func (a *App) RemoveMCPServer(name string) error {
+	found := false
+	for i, s := range a.mcpServers {
+		if s.name == name {
+			s.close()
+			a.mcpServers = append(a.mcpServers[:i], a.mcpServers[i+1:]...)
+			found = true
+			break
+		}
+	}
+	owner := "mcp:" + name
+	kept := a.Exec.Extra[:0]
+	for _, x := range a.Exec.Extra {
+		if x.Owner != owner {
+			kept = append(kept, x)
+		}
+	}
+	a.Exec.Extra = kept
+	reg := a.loadMCPRegistry()
+	delete(reg, name)
+	if err := a.saveMCPRegistry(reg); err != nil {
+		return err
+	}
+	if !found {
+		return fmt.Errorf("MCP server %q is not running", name)
+	}
+	return nil
+}
+
+// MCPServers lists running MCP server names.
+func (a *App) MCPServers() []string {
+	out := make([]string, 0, len(a.mcpServers))
+	for _, s := range a.mcpServers {
+		out = append(out, s.name)
+	}
+	sort.Strings(out)
+	return out
+}
+
 func (a *App) closeMCPServers() {
 	for _, srv := range a.mcpServers {
 		srv.close()
@@ -131,7 +227,6 @@ func (a *App) closeMCPServers() {
 	a.mcpServers = nil
 }
 
-// mcpToolName makes a provider-safe name: server_tool, alphanumerics, _ and -.
 func mcpToolName(server, tool string) string {
 	raw := server + "_" + tool
 	var b strings.Builder

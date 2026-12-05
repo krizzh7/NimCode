@@ -92,6 +92,7 @@ var Specs = []Spec{
 	{Name: "verify", Usage: "/verify [fix] [max=N]", Help: "run the project's tests and optionally repair failures"},
 	{Name: "memory", Usage: "/memory [list|add|search|confirm|reject|correct|delete|context]", Help: "inspect and manage project memory"},
 	{Name: "init", Usage: "/init", Help: "create NIMCODE.md project instructions"},
+	{Name: "mcp", Usage: "/mcp [list|add|remove]", Help: "manage Model Context Protocol servers"},
 	{Name: "plugins", Usage: "/plugins", Help: "list loaded workspace plugins"},
 	{Name: "skills", Usage: "/skills", Help: "list available project skills"},
 	{Name: "skill", Usage: "/skill <name|off>", Help: "apply a skill to the next request"},

@@ -407,6 +407,45 @@ func (m *Model) executeSlash(raw string) tea.Cmd {
 		}
 		m.notice(strings.TrimRight(b.String(), "\n"))
 
+	case "mcp":
+		sub := "list"
+		if len(cmd.Args) > 0 {
+			sub = cmd.Args[0]
+		}
+		switch sub {
+		case "list":
+			names := m.app.MCPServers()
+			if len(names) == 0 {
+				m.notice("no MCP servers running\nAdd one with /mcp add <name> <command> [args...]")
+			} else {
+				m.notice("MCP servers:\n  " + strings.Join(names, "\n  "))
+			}
+		case "add":
+			if len(cmd.Args) < 3 {
+				m.errored("usage: /mcp add <name> <command> [args...]")
+				return nil
+			}
+			ctx, cancel := m.bg()
+			defer cancel()
+			if err := m.app.AddMCPServer(ctx, cmd.Args[1], cmd.Args[2], cmd.Args[3:], nil); err != nil {
+				m.errored(err.Error())
+			} else {
+				m.notice("MCP server " + cmd.Args[1] + " connected and saved")
+			}
+		case "remove":
+			if len(cmd.Args) < 2 {
+				m.errored("usage: /mcp remove <name>")
+				return nil
+			}
+			if err := m.app.RemoveMCPServer(cmd.Args[1]); err != nil {
+				m.errored(err.Error())
+			} else {
+				m.notice("MCP server " + cmd.Args[1] + " removed")
+			}
+		default:
+			m.errored("usage: /mcp [list|add <name> <command> [args...]|remove <name>]")
+		}
+
 	case "resume":
 		m.runResume(cmd.Args)
 

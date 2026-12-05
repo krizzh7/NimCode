@@ -99,6 +99,9 @@ type Executor struct {
 type ExternalTool struct {
 	Def   provider.ToolDef
 	Class permissions.Class
+	// Owner identifies the subsystem that registered the tool, e.g.
+	// "mcp:<server>" or "plugin:<name>", so it can be removed at runtime.
+	Owner string
 	Run   func(ctx context.Context, args map[string]any) (Result, error)
 }
 
