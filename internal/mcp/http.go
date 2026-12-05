@@ -87,7 +87,7 @@ func (h *HTTPTransport) post(payload []byte) error {
 		if len(detail) > 300 {
 			detail = detail[:300]
 		}
-		return fmt.Errorf("MCP HTTP %d: %s", resp.StatusCode, strings.TrimSpace(detail))
+		return &HTTPError{Status: resp.StatusCode, Detail: strings.TrimSpace(detail)}
 	}
 	if !hasID {
 		// Notifications have no response; never buffer one for the next
@@ -119,6 +119,23 @@ func (h *HTTPTransport) Read(p []byte) (int, error) {
 
 // Close releases the transport. It does not revoke any token.
 func (h *HTTPTransport) Close() error { return nil }
+
+// HTTPError is a non-success MCP HTTP response.
+type HTTPError struct {
+	Status int
+	Detail string
+}
+
+func (e *HTTPError) Error() string {
+	return fmt.Sprintf("MCP HTTP %d: %s", e.Status, e.Detail)
+}
+
+// SetToken replaces the bearer token for subsequent requests.
+func (h *HTTPTransport) SetToken(token string) {
+	h.mu.Lock()
+	h.Token = token
+	h.mu.Unlock()
+}
 
 // lastSSEData returns the payload of the last "data:" line in an SSE body.
 func lastSSEData(body []byte) string {

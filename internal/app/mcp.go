@@ -3,8 +3,10 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -113,13 +115,15 @@ func (a *App) startMCPServer(ctx context.Context, name, command string, args []s
 	var (
 		client *mcp.Client
 		cmd    *exec.Cmd
+		tr     *mcp.HTTPTransport
 	)
 	if strings.TrimSpace(serverURL) != "" {
 		token := a.mcpToken(name).AccessToken
 		if token == "" && tokenEnv != "" {
 			token = os.Getenv(tokenEnv)
 		}
-		client = mcp.New(&mcp.HTTPTransport{URL: serverURL, Token: token})
+		tr = &mcp.HTTPTransport{URL: serverURL, Token: token}
+		client = mcp.New(tr)
 	} else {
 		cmd = exec.Command(command, args...)
 		cmd.Env = os.Environ()
@@ -169,7 +173,17 @@ func (a *App) startMCPServer(ctx context.Context, name, command string, args []s
 			Def: def, Class: permissions.ClassExec, Owner: "mcp:" + name,
 			Run: func(ctx context.Context, args map[string]any) (tools.Result, error) {
 				text, isErr, err := cl.CallTool(ctx, toolName, args)
+				var he *mcp.HTTPError
+				if errors.As(err, &he) && he.Status == http.StatusUnauthorized && tr != nil {
+					if fresh, ok := a.refreshMCPToken(name); ok {
+						tr.SetToken(fresh)
+						text, isErr, err = cl.CallTool(ctx, toolName, args)
+					}
+				}
 				if err != nil {
+					if errors.As(err, &he) && he.Status == http.StatusUnauthorized {
+						return tools.Result{}, fmt.Errorf("MCP authorization required for %q; run /mcp auth %s (%w)", name, name, err)
+					}
 					return tools.Result{}, err
 				}
 				if isErr {
@@ -322,4 +336,31 @@ func (a *App) AuthorizeMCPServer(ctx context.Context, name string, onURL func(st
 		return err
 	}
 	return store.Put(name, tok)
+}
+
+// refreshMCPToken forces a token refresh after a 401. It reports whether a
+// usable token was obtained.
+func (a *App) refreshMCPToken(name string) (string, bool) {
+	store, err := a.mcpTokens()
+	if err != nil {
+		return "", false
+	}
+	tok, ok := store.Get(name)
+	if !ok || tok.RefreshToken == "" || tok.TokenEndpoint == "" {
+		return "", false
+	}
+	meta := &mcp.AuthServerMetadata{TokenEndpoint: tok.TokenEndpoint}
+	fresh, err := mcp.Refresh(context.Background(), nil, meta, tok.ClientID, tok.RefreshToken, "")
+	if err != nil {
+		return "", false
+	}
+	fresh.TokenEndpoint = tok.TokenEndpoint
+	fresh.ClientID = tok.ClientID
+	if fresh.RefreshToken == "" {
+		fresh.RefreshToken = tok.RefreshToken
+	}
+	if err := store.Put(name, fresh); err != nil {
+		return "", false
+	}
+	return fresh.AccessToken, true
 }
