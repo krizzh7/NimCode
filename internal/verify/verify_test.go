@@ -165,6 +165,12 @@ func (s *stubFixer) Fix(_ context.Context, _ FixRequest) (FixResult, error) {
 
 func goWorkspace(t *testing.T, testBody string) *sandbox.Runner {
 	t.Helper()
+	// The parent `go test` exports GOROOT for the toolchain it selected. If
+	// that toolchain was auto-downloaded, a nested `go` from PATH can be a
+	// different version and mix GOROOT with its own tools. This is a
+	// development-environment artifact, not application behavior.
+	t.Setenv("GOROOT", "")
+	t.Setenv("GOTOOLCHAIN", "local")
 	dir := t.TempDir()
 	write(t, dir, "go.mod", "module example.com/verifytest\n\ngo 1.21\n")
 	write(t, dir, "counter_test.go", testBody)
