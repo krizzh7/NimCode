@@ -90,6 +90,25 @@ type Executor struct {
 	ToolTimeout   time.Duration
 	Exclude       []string
 	AllowGitWrite bool
+	// Extra holds runtime-registered tools (MCP servers, plugins). They pass
+	// through the same validation and permission engine as built-in tools.
+	Extra []ExternalTool
+}
+
+// ExternalTool is a tool supplied at runtime.
+type ExternalTool struct {
+	Def   provider.ToolDef
+	Class permissions.Class
+	Run   func(ctx context.Context, args map[string]any) (Result, error)
+}
+
+func (e *Executor) extra(name string) (ExternalTool, bool) {
+	for _, x := range e.Extra {
+		if x.Def.Name == name {
+			return x, true
+		}
+	}
+	return ExternalTool{}, false
 }
 
 type handler func(ctx context.Context, e *Executor, args map[string]any) (Result, error)
@@ -123,11 +142,15 @@ func (e *Executor) Definitions() []provider.ToolDef {
 		names = append(names, n)
 	}
 	sort.Strings(names)
-	out := make([]provider.ToolDef, 0, len(names))
+	out := make([]provider.ToolDef, 0, len(names)+len(e.Extra))
 	for _, n := range names {
 		s := m[n]
 		out = append(out, provider.ToolDef{Name: s.name, Description: s.description, Parameters: s.params})
 	}
+	for _, x := range e.Extra {
+		out = append(out, x.Def)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
 }
 
@@ -148,14 +171,25 @@ func (e *Executor) ClassOf(name string) permissions.Class {
 	if s, ok := e.specs()[name]; ok {
 		return s.class
 	}
+	if x, ok := e.extra(name); ok {
+		return x.Class
+	}
 	return permissions.ClassDestructive
 }
 
 // Execute validates, authorizes, and runs one call.
 func (e *Executor) Execute(ctx context.Context, c Call) Outcome {
 	out := Outcome{Call: c}
-	s, ok := e.specs()[c.Name]
-	if !ok {
+	run := handler(nil)
+	class := permissions.ClassDestructive
+	params := map[string]any(nil)
+	if s, ok := e.specs()[c.Name]; ok {
+		run, class, params = s.run, s.class, s.params
+	} else if x, ok := e.extra(c.Name); ok {
+		run, class, params = func(ctx context.Context, _ *Executor, args map[string]any) (Result, error) {
+			return x.Run(ctx, args)
+		}, x.Class, x.Def.Parameters
+	} else {
 		out.Err = fmt.Errorf("unknown tool %q", c.Name)
 		return out
 	}
@@ -164,14 +198,14 @@ func (e *Executor) Execute(ctx context.Context, c Call) Outcome {
 		out.Err = fmt.Errorf("%s: malformed arguments: %w", c.Name, err)
 		return out
 	}
-	if err := validate(s.params, args); err != nil {
+	if err := validate(params, args); err != nil {
 		out.Err = fmt.Errorf("%s: invalid arguments: %w", c.Name, err)
 		return out
 	}
 	req := permissions.Request{
 		CallID:      c.ID,
 		Tool:        c.Name,
-		Class:       s.class,
+		Class:       class,
 		Paths:       pathsFromArgs(args),
 		Environment: "workspace " + e.WS.Root,
 	}
@@ -215,7 +249,7 @@ func (e *Executor) Execute(ctx context.Context, c Call) Outcome {
 		defer cancel()
 	}
 	start := time.Now()
-	res, err := s.run(runCtx, e, args)
+	res, err := run(runCtx, e, args)
 	res.Duration = time.Since(start)
 	res.Paths = req.Paths
 	if e.MaxOutput > 0 {

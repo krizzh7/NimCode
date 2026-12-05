@@ -387,6 +387,14 @@ func (m *Model) executeSlash(raw string) tea.Cmd {
 			m.notice("skill active for the next message: " + cmd.Args[0])
 		}
 
+	case "init":
+		p, err := m.app.InitProjectFile()
+		if err != nil {
+			m.errored(err.Error())
+		} else {
+			m.notice("created " + p + "\nEdit it to give NimCode project-specific guidance.")
+		}
+
 	case "resume":
 		m.runResume(cmd.Args)
 

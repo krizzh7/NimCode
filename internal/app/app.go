@@ -20,6 +20,7 @@ import (
 	"github.com/nimcode/nimcode/internal/metrics"
 	"github.com/nimcode/nimcode/internal/orchestra"
 	"github.com/nimcode/nimcode/internal/permissions"
+	"github.com/nimcode/nimcode/internal/project"
 	"github.com/nimcode/nimcode/internal/provider"
 	"github.com/nimcode/nimcode/internal/provider/openai"
 	"github.com/nimcode/nimcode/internal/recovery"
@@ -33,24 +34,25 @@ import (
 
 // App is one running NimCode session.
 type App struct {
-	Cfg      *config.Config
-	Provider provider.Provider
-	WS       *workspace.Workspace
-	Perm     *permissions.Engine
-	Exec     *tools.Executor
-	Agent    *agent.Agent
-	Store    *sessions.Store
-	Metrics  *metrics.Metrics
-	Context  *ctxpkg.Manager
-	Index    *ctxpkg.Index
-	IndexErr error
-	Git      *gitx.Repo
-	Session  *sessions.Session
-	Approver permissions.Approver
-	Recovery *recovery.Engine
-	Team     *orchestra.Orchestrator
-	Memory   *memory.Store
-	Skills   *skills.Set
+	Cfg        *config.Config
+	Provider   provider.Provider
+	WS         *workspace.Workspace
+	Perm       *permissions.Engine
+	Exec       *tools.Executor
+	Agent      *agent.Agent
+	Store      *sessions.Store
+	Metrics    *metrics.Metrics
+	Context    *ctxpkg.Manager
+	Index      *ctxpkg.Index
+	IndexErr   error
+	Git        *gitx.Repo
+	Session    *sessions.Session
+	Approver   permissions.Approver
+	Recovery   *recovery.Engine
+	Team       *orchestra.Orchestrator
+	mcpServers []mcpServer
+	Memory     *memory.Store
+	Skills     *skills.Set
 
 	mu          sync.Mutex
 	idxMu       sync.RWMutex
@@ -133,6 +135,9 @@ func New(ctx context.Context, cfg *config.Config, approver permissions.Approver)
 		shell.ScrubEnv = []string{cfg.APIKeyEnv}
 	}
 	a.Agent = agent.New(prov, a.Exec, agent.ModeAgent, ws.Root)
+	if text, name, err := project.Load(ws.Root); err == nil && text != "" {
+		a.Agent.ProjectInstructions = "Project instructions (" + name + "):\n" + text
+	}
 	a.Agent.MaxSteps = cfg.MaxSteps
 	a.Agent.HistoryBudget = cfg.HistoryBudget
 	a.Agent.Context = a.Context
@@ -141,6 +146,7 @@ func New(ctx context.Context, cfg *config.Config, approver permissions.Approver)
 	team := orchestra.New(&orchestra.AgentRunner{Agent: a.Agent, Resolve: a.resolveProvider})
 	applyStageConfig(team.Stages, cfg.Team.Models)
 	a.Team = team
+	a.startMCPServers(ctx)
 
 	var store *sessions.Store
 	if cfg.Session.Encrypt {
@@ -348,6 +354,18 @@ func (a *App) takeSkillPrompt() string {
 	}
 	p, _ := a.Skills.Prompt(name)
 	return p
+}
+
+// InitProjectFile creates NIMCODE.md and loads it into the agent.
+func (a *App) InitProjectFile() (string, error) {
+	p, err := project.WriteTemplate(a.WS.Root)
+	if err != nil {
+		return "", err
+	}
+	if text, name, err := project.Load(a.WS.Root); err == nil && text != "" {
+		a.Agent.ProjectInstructions = "Project instructions (" + name + "):\n" + text
+	}
+	return p, nil
 }
 
 // injectMemory loads human-confirmed project memory into the agent prompt.
@@ -939,6 +957,7 @@ func (a *App) Close() error {
 		return nil
 	}
 	a.closed = true
+	a.closeMCPServers()
 	if a.Session != nil && a.Store != nil {
 		a.Session.Status = "closed"
 		_ = a.Store.Update(context.Background(), a.Session)
