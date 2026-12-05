@@ -10,7 +10,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -91,7 +90,7 @@ func newVersion() *cobra.Command {
 		Use:   "version",
 		Short: "Print the version",
 		Run: func(cmd *cobra.Command, args []string) {
-			fmt.Fprintf(cmd.OutOrStdout(), "NimCode %s\n", version.Version)
+			fmt.Fprintln(cmd.OutOrStdout(), version.Info())
 		},
 	}
 }
@@ -135,7 +134,7 @@ func runTeam(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	setupLogging(cfg)
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), terminationSignals()...)
 	defer stop()
 
 	a, err := app.New(ctx, cfg, permissions.PolicyApprover{Auto: cfg.AutoApprove})
@@ -223,7 +222,7 @@ func newVerifyCmd() *cobra.Command {
 				return err
 			}
 			setupLogging(cfg)
-			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			ctx, stop := signal.NotifyContext(context.Background(), terminationSignals()...)
 			defer stop()
 			a, err := app.New(ctx, cfg, permissions.PolicyApprover{Auto: cfg.AutoApprove})
 			if err != nil {
@@ -375,7 +374,7 @@ func newBenchmarkCmd() *cobra.Command {
 				return err
 			}
 			setupLogging(cfg)
-			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			ctx, stop := signal.NotifyContext(context.Background(), terminationSignals()...)
 			defer stop()
 			a, err := app.New(ctx, cfg, permissions.PolicyApprover{Auto: true})
 			if err != nil {
@@ -420,7 +419,7 @@ func newCompareCmd() *cobra.Command {
 				return err
 			}
 			setupLogging(cfg)
-			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			ctx, stop := signal.NotifyContext(context.Background(), terminationSignals()...)
 			defer stop()
 			a, err := app.New(ctx, cfg, permissions.PolicyApprover{Auto: false})
 			if err != nil {
@@ -766,7 +765,7 @@ func runHeadless(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	setupLogging(cfg)
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), terminationSignals()...)
 	defer stop()
 
 	approver := permissions.PolicyApprover{Auto: cfg.AutoApprove}
