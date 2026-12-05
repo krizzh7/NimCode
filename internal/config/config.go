@@ -189,7 +189,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("base_url", "")
 	v.SetDefault("api_key_env", "")
 	v.SetDefault("workspace", "")
-	v.SetDefault("theme", "mocha")
+	v.SetDefault("theme", "obsidian")
 	v.SetDefault("sidebar", true)
 	v.SetDefault("auto_approve", false)
 	v.SetDefault("shell_timeout", "30s")
@@ -387,7 +387,9 @@ func (c *Config) normalize() {
 
 func normalizeTheme(theme string) string {
 	switch strings.ToLower(strings.TrimSpace(theme)) {
-	case "", "mocha", "catppuccin", "catppuccin-mocha":
+	case "", "obsidian", "violet":
+		return "obsidian"
+	case "mocha", "catppuccin", "catppuccin-mocha":
 		return "mocha"
 	case "tokyo", "tokyo-night", "tokyonight":
 		return "tokyo"
@@ -419,9 +421,9 @@ func (c *Config) Validate() error {
 		problems = append(problems, err.Error())
 	}
 	switch c.Theme {
-	case "mocha", "tokyo", "mono":
+	case "obsidian", "mocha", "tokyo", "mono":
 	default:
-		problems = append(problems, fmt.Sprintf("theme %q is not mocha, tokyo, or mono", c.Theme))
+		problems = append(problems, fmt.Sprintf("theme %q is not obsidian, mocha, tokyo, or mono", c.Theme))
 	}
 	if c.MaxSteps < 1 || c.MaxSteps > 100 {
 		problems = append(problems, "max_steps must be between 1 and 100")
@@ -659,7 +661,7 @@ model: nvidia/nemotron-3.5-lightning-30b-a3b
 base_url: https://integrate.api.nvidia.com/v1
 api_key_env: NVIDIA_API_KEY
 workspace: ""
-theme: mocha
+theme: obsidian
 sidebar: true
 auto_approve: false
 shell_timeout: 30s
