@@ -23,10 +23,11 @@ type ToolDef struct {
 
 // Request is one chat completion.
 type Request struct {
-	Model       string
-	Messages    []conv.Message
-	Tools       []ToolDef
-	Temperature float64
+	Model          string
+	Messages       []conv.Message
+	Tools          []ToolDef
+	Temperature    float64
+	ResponseFormat map[string]any
 }
 
 // ToolDelta is a partial tool call streamed by the model.
@@ -56,8 +57,9 @@ type Stream interface {
 
 // Capabilities describes what the adapter believes the endpoint supports.
 type Capabilities struct {
-	Streaming bool
-	Tools     bool
+	Streaming  bool
+	Tools      bool
+	Structured bool
 }
 
 // Provider talks to one model endpoint.

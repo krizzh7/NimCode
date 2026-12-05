@@ -41,8 +41,25 @@ or separate runtime is required.
   and any OpenAI-compatible endpoint, including SSE streaming and streamed
   tool-call argument accumulation.
 - **Workspace intelligence:** persistent incremental indexing, `.gitignore`
-  handling, language/symbol/import extraction, cross-file references, build
-  system detection, relevance scoring, and token-budgeted context packing.
+  handling, language/symbol/import extraction, dependency graph, cross-file
+  references, change-impact analysis, related-test discovery, architectural
+  boundary detection, build system detection, relevance scoring, and
+  token-budgeted context packing.
+- **Autonomous verification and repair:** detects the project's test runner,
+  executes it, parses failures, attributes them to changed files, and repairs
+  within strict iteration limits and recovery checkpoints (`/verify`,
+  `nimcode verify`).
+- **Persistent project memory:** architecture decisions, conventions,
+  dependencies, instructions, task summaries, and unresolved issues with
+  provenance, timestamps, and confidence. Model-generated memories stay
+  unconfirmed until a human trusts them (`/memory`, `nimcode memory`).
+- **Benchmark laboratory:** repeatable deterministic and real-model suites
+  measuring completion, test pass rate, review precision, false positives,
+  recovery, tokens, time, and provider latency, persisted and shown by
+  `/benchmark` (`nimcode benchmark`).
+- **Multi-model orchestration:** per-stage provider, model, fallback list,
+  token budget, and structured-output request, plus an independent reviewer
+  model/provider.
 - **13 tools:** read/write/edit file, list/search files, shell, Git status,
   diff, log, branch, create branch, commit, and checkpoint restore.
 - **Defense in depth:** canonical-path workspace containment, strict tool
@@ -100,8 +117,10 @@ shell_timeout: 30s
 request_timeout: 5m
 max_steps: 20
 context_budget: 12000
+history_budget: 24000   # auto-compaction threshold (0 disables)
 log_level: info
 reviewer_model: ""       # optional separate model for /review
+reviewer_provider: ""    # optional separate provider preset for /review
 exclude: [.git, node_modules, vendor, dist, .nimcode]
 models:
   - nvidia/nemotron-3.5-lightning-30b-a3b
@@ -117,6 +136,17 @@ permissions:
   allow_destructive: false
 session:
   data_dir: ""
+  encrypt: false         # AES-GCM for message content (key beside the DB)
+  key_file: ""           # defaults to <data_dir>/session.key
+team:
+  models:
+    reviewer:            # architect | developer | reviewer | testing | security
+      provider: ""       # provider preset; empty = session provider
+      model: ""          # empty = session model
+      fallback_models: []
+      max_steps: 6
+      token_budget: 0    # 0 = unbounded
+      structured: false  # request JSON output when supported
 ```
 
 `nimcode config` prints the resolved configuration without secrets.
@@ -164,6 +194,7 @@ Slash commands in the TUI, also usable from the command palette:
 ```
 /help /model /provider /theme /agent /plan /ask /review
 /context /map /diff /git /commit /checkpoint /recover /team
+/verify /memory /benchmark
 /resume /export /stats /permissions /clear /compact /quit
 ```
 
@@ -174,6 +205,9 @@ nimcode                launch the TUI
 nimcode run [prompt]   one headless agent task (stdin if no prompt)
 nimcode team [task]    run the specialist pipeline headlessly
 nimcode review         review uncommitted changes (--no-model for rules only)
+nimcode verify         run tests (--fix for bounded repair)
+nimcode benchmark      run the deterministic suite (--model for a real model)
+nimcode memory         list|add|search|confirm|reject|correct|delete|context
 nimcode version
 nimcode init           write a starter config
 nimcode config         print resolved config
@@ -242,14 +276,16 @@ cmd/nimcode        entry point
 internal/
   agent            model/tool loop, modes
   app              runtime wiring
+  bench            deterministic and model benchmark suites
   cli              Cobra commands
   commands         slash-command parser and catalog
   config           YAML/env/flags, validation
-  context          workspace indexer and context packer
+  context          workspace indexer, dependency graph, context packer
   conv             conversation message types
   diff             unified diffs
   gitx             Git operations
   logx             structured, redacting logs
+  memory           persistent project knowledge
   metrics          session measurements
   orchestra        sequential specialist pipeline
   permissions      centralized approval policy
@@ -262,6 +298,7 @@ internal/
   sessions         SQLite persistence
   tools            tool schemas, validation, execution
   tui              Bubble Tea interface
+  verify           test execution, failure parsing, bounded repair
   version          release identifier
   workspace        filesystem containment
 ```
@@ -281,7 +318,10 @@ internal/
   chat when an endpoint rejects tools.
 - `shift+enter` depends on terminal support; `ctrl+j` always inserts a newline.
 - One workspace per process; there is no multi-root indexing.
-- Conversation history is not auto-compacted; use `/compact`.
+- Session encryption is opt-in and keeps the key beside the database by
+  default; it protects database copies and backups, not a compromised data dir.
+- The model benchmark suite and per-stage alternative providers require their
+  API keys; without credentials only the deterministic suite runs.
 - Model-comparison UI is not implemented.
 
 See [docs/audit-2.0.md](docs/audit-2.0.md) for the 2.0 audit and what is

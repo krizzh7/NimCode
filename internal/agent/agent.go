@@ -87,6 +87,15 @@ type Agent struct {
 	// SystemExtra is appended to the system prompt, used by orchestrated
 	// specialist stages.
 	SystemExtra string
+	// ProjectMemory is human-confirmed project knowledge appended to the
+	// system prompt.
+	ProjectMemory string
+	// HistoryBudget is an approximate token budget for conversation history.
+	// Zero disables automatic compaction.
+	HistoryBudget int
+	// ResponseFormat requests provider-native structured output when the
+	// endpoint supports it. The client downgrades gracefully if it does not.
+	ResponseFormat map[string]any
 
 	mu      sync.Mutex
 	history []conv.Message
@@ -169,6 +178,61 @@ func (a *Agent) Compact(keep int) int {
 	return dropped
 }
 
+// autoCompact trims history when its approximate token size exceeds
+// HistoryBudget. It never leaves an orphan tool result at the start of the
+// kept conversation.
+func (a *Agent) autoCompact() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.HistoryBudget <= 0 || len(a.history) < 4 {
+		return 0
+	}
+	total := estimateMessages(a.history)
+	if total <= a.HistoryBudget {
+		return 0
+	}
+	target := a.HistoryBudget * 3 / 4
+	kept := 0
+	cut := len(a.history)
+	for cut > 0 {
+		m := a.history[cut-1]
+		kept += estimateMessage(m)
+		cut--
+		if kept >= target && m.Role == conv.RoleUser {
+			break
+		}
+	}
+	for cut < len(a.history) && a.history[cut].Role != conv.RoleUser {
+		cut++
+	}
+	if cut <= 0 || cut >= len(a.history) {
+		return 0
+	}
+	dropped := cut
+	rest := append([]conv.Message(nil), a.history[cut:]...)
+	a.history = append([]conv.Message{{
+		Role:    conv.RoleUser,
+		Content: fmt.Sprintf("[earlier conversation compacted automatically: %d messages omitted]", dropped),
+	}}, rest...)
+	return dropped
+}
+
+func estimateMessages(msgs []conv.Message) int {
+	n := 0
+	for _, m := range msgs {
+		n += estimateMessage(m)
+	}
+	return n
+}
+
+func estimateMessage(m conv.Message) int {
+	n := len(m.Content)/4 + 4
+	for _, tc := range m.ToolCalls {
+		n += (len(tc.Name) + len(tc.Arguments)) / 4
+	}
+	return n
+}
+
 func (a *Agent) append(m conv.Message) {
 	m.CreatedAt = time.Now().UTC()
 	a.mu.Lock()
@@ -206,6 +270,10 @@ func (a *Agent) Run(ctx context.Context, prompt string, em func(Event)) error {
 	}
 	a.append(conv.Message{Role: conv.RoleUser, Content: prompt})
 
+	if n := a.autoCompact(); n > 0 {
+		emit(em, Event{Kind: EventNotice, Text: fmt.Sprintf("compacted %d older messages to fit the history budget", n)})
+	}
+
 	var snippets []ctxpkg.Snippet
 	if a.Context != nil {
 		emitState(em, StateContext)
@@ -224,7 +292,7 @@ func (a *Agent) Run(ctx context.Context, prompt string, em func(Event)) error {
 		}
 		emitState(em, StateReasoning)
 		msgs := append([]conv.Message{{Role: conv.RoleSystem, Content: a.systemPrompt(snippets)}}, a.snapshot()...)
-		req := provider.Request{Model: a.Provider.Model(), Messages: msgs, Temperature: 0.2}
+		req := provider.Request{Model: a.Provider.Model(), Messages: msgs, Temperature: 0.2, ResponseFormat: a.ResponseFormat}
 		if a.Provider.Capabilities().Tools {
 			req.Tools = a.definitions()
 		}
@@ -473,6 +541,11 @@ Report findings grouped by severity (critical/high/medium/low) with file:line re
 	if strings.TrimSpace(a.SystemExtra) != "" {
 		b.WriteString("\n")
 		b.WriteString(a.SystemExtra)
+		b.WriteString("\n")
+	}
+	if strings.TrimSpace(a.ProjectMemory) != "" {
+		b.WriteString("\n")
+		b.WriteString(a.ProjectMemory)
 		b.WriteString("\n")
 	}
 	return b.String()

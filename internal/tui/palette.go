@@ -48,6 +48,8 @@ func newPalette() palette {
 		{"Clear conversation", "/clear", func(m *Model) tea.Cmd { return m.executeSlash("/clear") }},
 		{"Recover failed task", "/recover", func(m *Model) tea.Cmd { return m.executeSlash("/recover") }},
 		{"Run specialist team", "/team <task>", func(m *Model) tea.Cmd { m.prefill("/team "); return nil }},
+		{"Verify and repair tests", "/verify fix", func(m *Model) tea.Cmd { return m.executeSlash("/verify fix") }},
+		{"Project memory", "/memory", func(m *Model) tea.Cmd { return m.executeSlash("/memory") }},
 		{"Usage statistics", "/stats", func(m *Model) tea.Cmd { return m.executeSlash("/stats") }},
 		{"Configure permissions", "/permissions", func(m *Model) tea.Cmd { return m.executeSlash("/permissions") }},
 		{"Keyboard shortcuts", "", func(m *Model) tea.Cmd { m.appendHelp(); return nil }},

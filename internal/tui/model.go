@@ -77,13 +77,17 @@ type Model struct {
 	changed           int
 	sessionStart      time.Time
 
-	activity     []string
-	toolOK       int
-	toolFail     int
-	toolTime     time.Duration
-	reviewCount  int
-	reviewWorst  review.Severity
-	selectedTool int
+	activity        []string
+	toolOK          int
+	toolFail        int
+	toolTime        time.Duration
+	reviewCount     int
+	reviewWorst     review.Severity
+	selectedTool    int
+	verifying       bool
+	benchmarking    bool
+	memoryConfirmed int
+	memoryProposed  int
 }
 
 type agentEventMsg agent.Event
@@ -94,6 +98,11 @@ type gitInfoMsg struct {
 }
 type tickMsg time.Time
 type indexMsg struct{ err error }
+type memoryCountsMsg struct {
+	confirmed int
+	proposed  int
+	err       error
+}
 
 // New builds the TUI model.
 func New(a *app.App, approver *Approver) *Model {
@@ -137,6 +146,7 @@ func (m *Model) Init() tea.Cmd {
 		m.spinner.Tick,
 		m.approver.wait(),
 		m.gitInfoCmd(),
+		m.memoryCountsCmd(),
 		tickCmd(),
 	)
 }
@@ -166,6 +176,17 @@ func (m *Model) gitInfoCmd() tea.Cmd {
 
 func refreshIndexCmd(a *app.App) tea.Cmd {
 	return func() tea.Msg { return indexMsg{err: a.RefreshIndex()} }
+}
+
+func (m *Model) memoryCountsCmd() tea.Cmd {
+	a := m.app
+	return func() tea.Msg {
+		if a.Memory == nil {
+			return memoryCountsMsg{}
+		}
+		c, p, err := a.Memory.Counts(context.Background())
+		return memoryCountsMsg{confirmed: c, proposed: p, err: err}
+	}
 }
 
 // Update implements tea.Model.
@@ -204,6 +225,50 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if msg.err != nil {
 			m.errored(msg.err.Error())
+		}
+		return m, nil
+
+	case verifyMsg:
+		m.verifying = false
+		m.state = "idle"
+		if msg.report != nil {
+			rep := *msg.report
+			m.items = append(m.items, chatItem{kind: "verify", text: rep.Render(), at: time.Now()})
+			status := "fail"
+			if rep.Success {
+				status = "pass"
+			}
+			m.activityAdd("verify: " + status)
+			m.renderItems()
+			m.vp.GotoBottom()
+		}
+		if msg.err != nil {
+			m.errored(msg.err.Error())
+		}
+		return m, m.memoryCountsCmd()
+
+	case memoryCountsMsg:
+		if msg.err == nil {
+			m.memoryConfirmed = msg.confirmed
+			m.memoryProposed = msg.proposed
+		}
+		return m, nil
+
+	case benchMsg:
+		m.benchmarking = false
+		m.state = "idle"
+		if msg.err != nil {
+			m.errored(msg.err.Error())
+		}
+		if len(msg.result.Tasks) > 0 {
+			text := msg.result.Render()
+			if msg.path != "" {
+				text += "\nsaved: " + msg.path
+			}
+			m.items = append(m.items, chatItem{kind: "verify", text: text, at: time.Now()})
+			m.activityAdd(fmt.Sprintf("benchmark: %d tasks", len(msg.result.Tasks)))
+			m.renderItems()
+			m.vp.GotoBottom()
 		}
 		return m, nil
 
@@ -822,6 +887,8 @@ func (m *Model) sidebarView(width, height int) string {
 		"",
 		m.styles.SideLabel.Render("TOOLS"),
 		m.val(fmt.Sprintf("%d ok · %d failed · %s", m.toolOK, m.toolFail, m.toolTime.Round(time.Millisecond)), width),
+		m.styles.SideLabel.Render("MEMORY"),
+		m.val(fmt.Sprintf("%d confirmed · %d proposed", m.memoryConfirmed, m.memoryProposed), width),
 	}
 	if m.reviewCount > 0 {
 		lines = append(lines,
@@ -913,6 +980,8 @@ func (m *Model) renderItem(i int) string {
 		return m.renderTool(it, w, i == m.selectedTool)
 	case "review":
 		return m.renderReview(it, w)
+	case "verify":
+		return m.styles.ToolCard.Width(w - 4).Render(it.text)
 	}
 	return it.text
 }

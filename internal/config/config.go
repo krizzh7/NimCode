@@ -70,6 +70,24 @@ type PermissionConfig struct {
 // SessionConfig controls where durable state is stored.
 type SessionConfig struct {
 	DataDir string `mapstructure:"data_dir"`
+	Encrypt bool   `mapstructure:"encrypt"`
+	KeyFile string `mapstructure:"key_file"`
+}
+
+// StageConfig overrides a specialist stage.
+type StageConfig struct {
+	Provider       string   `mapstructure:"provider"`
+	Model          string   `mapstructure:"model"`
+	FallbackModels []string `mapstructure:"fallback_models"`
+	MaxSteps       int      `mapstructure:"max_steps"`
+	TokenBudget    int      `mapstructure:"token_budget"`
+	Structured     bool     `mapstructure:"structured"`
+}
+
+// TeamConfig configures the specialist pipeline, keyed by role name
+// (architect, developer, reviewer, testing, security).
+type TeamConfig struct {
+	Models map[string]StageConfig `mapstructure:"models"`
 }
 
 // WorkspaceOptions tunes filesystem boundary checks.
@@ -79,27 +97,30 @@ type WorkspaceOptions struct {
 
 // Config is the fully resolved application configuration.
 type Config struct {
-	Provider       string           `mapstructure:"provider"`
-	Model          string           `mapstructure:"model"`
-	BaseURL        string           `mapstructure:"base_url"`
-	APIKeyEnv      string           `mapstructure:"api_key_env"`
-	Workspace      string           `mapstructure:"workspace"`
-	Theme          string           `mapstructure:"theme"`
-	Sidebar        bool             `mapstructure:"sidebar"`
-	AutoApprove    bool             `mapstructure:"auto_approve"`
-	ShellTimeout   string           `mapstructure:"shell_timeout"`
-	RequestTimeout string           `mapstructure:"request_timeout"`
-	MaxSteps       int              `mapstructure:"max_steps"`
-	ContextBudget  int              `mapstructure:"context_budget"`
-	Exclude        []string         `mapstructure:"exclude"`
-	LogLevel       string           `mapstructure:"log_level"`
-	Models         []string         `mapstructure:"models"`
-	ReviewerModel  string           `mapstructure:"reviewer_model"`
-	Docker         DockerConfig     `mapstructure:"docker"`
-	Permissions    PermissionConfig `mapstructure:"permissions"`
-	Session        SessionConfig    `mapstructure:"session"`
-	WorkspaceOpts  WorkspaceOptions `mapstructure:"workspace_options"`
-	ConfigPath     string           `mapstructure:"-"`
+	Provider         string           `mapstructure:"provider"`
+	Model            string           `mapstructure:"model"`
+	BaseURL          string           `mapstructure:"base_url"`
+	APIKeyEnv        string           `mapstructure:"api_key_env"`
+	Workspace        string           `mapstructure:"workspace"`
+	Theme            string           `mapstructure:"theme"`
+	Sidebar          bool             `mapstructure:"sidebar"`
+	AutoApprove      bool             `mapstructure:"auto_approve"`
+	ShellTimeout     string           `mapstructure:"shell_timeout"`
+	RequestTimeout   string           `mapstructure:"request_timeout"`
+	MaxSteps         int              `mapstructure:"max_steps"`
+	ContextBudget    int              `mapstructure:"context_budget"`
+	HistoryBudget    int              `mapstructure:"history_budget"`
+	Exclude          []string         `mapstructure:"exclude"`
+	LogLevel         string           `mapstructure:"log_level"`
+	Models           []string         `mapstructure:"models"`
+	ReviewerModel    string           `mapstructure:"reviewer_model"`
+	ReviewerProvider string           `mapstructure:"reviewer_provider"`
+	Team             TeamConfig       `mapstructure:"team"`
+	Docker           DockerConfig     `mapstructure:"docker"`
+	Permissions      PermissionConfig `mapstructure:"permissions"`
+	Session          SessionConfig    `mapstructure:"session"`
+	WorkspaceOpts    WorkspaceOptions `mapstructure:"workspace_options"`
+	ConfigPath       string           `mapstructure:"-"`
 }
 
 // Overrides are values set explicitly on the command line.
@@ -175,6 +196,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("request_timeout", "5m")
 	v.SetDefault("max_steps", 20)
 	v.SetDefault("context_budget", 12000)
+	v.SetDefault("history_budget", 24000)
 	v.SetDefault("exclude", []string{".git", "node_modules", "vendor", "dist", ".nimcode"})
 	v.SetDefault("log_level", "info")
 	v.SetDefault("reviewer_model", "")
@@ -187,6 +209,8 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("permissions.trust_reads", true)
 	v.SetDefault("permissions.allow_destructive", false)
 	v.SetDefault("session.data_dir", "")
+	v.SetDefault("session.encrypt", false)
+	v.SetDefault("session.key_file", "")
 	v.SetDefault("workspace_options.allow_cross_device", false)
 }
 
@@ -271,7 +295,12 @@ func applyEnv(c *Config) {
 	set("NIMCODE_REQUEST_TIMEOUT", &c.RequestTimeout)
 	set("NIMCODE_LOG_LEVEL", &c.LogLevel)
 	set("NIMCODE_REVIEWER_MODEL", &c.ReviewerModel)
+	set("NIMCODE_REVIEWER_PROVIDER", &c.ReviewerProvider)
 	set("NIMCODE_DATA_DIR", &c.Session.DataDir)
+	set("NIMCODE_SESSION_KEY_FILE", &c.Session.KeyFile)
+	if v := os.Getenv("NIMCODE_SESSION_ENCRYPT"); v != "" {
+		c.Session.Encrypt = truthy(v)
+	}
 	if v := os.Getenv("NIMCODE_AUTO_APPROVE"); v != "" {
 		c.AutoApprove = truthy(v)
 	}
@@ -286,6 +315,11 @@ func applyEnv(c *Config) {
 	if v := os.Getenv("NIMCODE_CONTEXT_BUDGET"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil {
 			c.ContextBudget = n
+		}
+	}
+	if v := os.Getenv("NIMCODE_HISTORY_BUDGET"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			c.HistoryBudget = n
 		}
 	}
 }
@@ -331,8 +365,15 @@ func (c *Config) normalize() {
 	c.Theme = normalizeTheme(c.Theme)
 	c.LogLevel = strings.ToLower(strings.TrimSpace(c.LogLevel))
 	c.ReviewerModel = strings.TrimSpace(c.ReviewerModel)
+	c.ReviewerProvider = strings.ToLower(strings.TrimSpace(c.ReviewerProvider))
+	for role, sc := range c.Team.Models {
+		sc.Provider = strings.ToLower(strings.TrimSpace(sc.Provider))
+		sc.Model = strings.TrimSpace(sc.Model)
+		c.Team.Models[role] = sc
+	}
 	c.Workspace = Expand(strings.TrimSpace(c.Workspace))
 	c.Session.DataDir = Expand(strings.TrimSpace(c.Session.DataDir))
+	c.Session.KeyFile = Expand(strings.TrimSpace(c.Session.KeyFile))
 	c.Docker.Image = strings.TrimSpace(c.Docker.Image)
 	c.Docker.Memory = strings.TrimSpace(c.Docker.Memory)
 	c.Docker.CPUs = strings.TrimSpace(c.Docker.CPUs)
@@ -388,6 +429,9 @@ func (c *Config) Validate() error {
 	if c.ContextBudget < 1000 || c.ContextBudget > 200000 {
 		problems = append(problems, "context_budget must be between 1000 and 200000")
 	}
+	if c.HistoryBudget != 0 && (c.HistoryBudget < 2000 || c.HistoryBudget > 400000) {
+		problems = append(problems, "history_budget must be 0 (disabled) or between 2000 and 400000")
+	}
 	if _, err := c.ShellTimeoutDuration(); err != nil {
 		problems = append(problems, "shell_timeout: "+err.Error())
 	} else if d, _ := c.ShellTimeoutDuration(); d < time.Second || d > 10*time.Minute {
@@ -418,6 +462,29 @@ func (c *Config) Validate() error {
 		}
 		if !validCPUs(c.Docker.CPUs) {
 			problems = append(problems, "docker.cpus must be a positive number")
+		}
+	}
+	if c.ReviewerProvider != "" {
+		if _, ok := Presets[c.ReviewerProvider]; !ok {
+			problems = append(problems, fmt.Sprintf("reviewer_provider %q is not a known provider preset", c.ReviewerProvider))
+		}
+	}
+	for role, sc := range c.Team.Models {
+		if sc.Provider != "" {
+			if _, ok := Presets[sc.Provider]; !ok {
+				problems = append(problems, fmt.Sprintf("team.models.%s.provider %q is not a known provider preset", role, sc.Provider))
+			}
+		}
+		if sc.MaxSteps < 0 || sc.MaxSteps > 50 {
+			problems = append(problems, fmt.Sprintf("team.models.%s.max_steps must be 0-50", role))
+		}
+		if sc.TokenBudget < 0 || sc.TokenBudget > 2000000 {
+			problems = append(problems, fmt.Sprintf("team.models.%s.token_budget must be 0-2000000", role))
+		}
+		for _, m := range sc.FallbackModels {
+			if strings.TrimSpace(m) == "" {
+				problems = append(problems, fmt.Sprintf("team.models.%s.fallback_models contains an empty name", role))
+			}
 		}
 	}
 	if len(problems) > 0 {
@@ -599,8 +666,10 @@ shell_timeout: 30s
 request_timeout: 5m
 max_steps: 20
 context_budget: 12000
+history_budget: 24000
 log_level: info
 reviewer_model: ""
+reviewer_provider: ""
 exclude:
   - .git
   - node_modules
@@ -610,6 +679,14 @@ exclude:
 models:
   - nvidia/nemotron-3.5-lightning-30b-a3b
   - nvidia/nemotron-3.5-bolt-e4b
+team:
+  models:
+    reviewer:
+      model: ""
+      fallback_models: []
+      max_steps: 6
+      token_budget: 0
+      structured: false
 docker:
   enabled: false
   image: debian:bookworm-slim
@@ -622,6 +699,8 @@ permissions:
   allow_destructive: false
 session:
   data_dir: ""
+  encrypt: false
+  key_file: ""
 workspace_options:
   allow_cross_device: false
 `

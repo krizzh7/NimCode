@@ -10,6 +10,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/nimcode/nimcode/internal/agent"
 	"github.com/nimcode/nimcode/internal/app"
+	"github.com/nimcode/nimcode/internal/bench"
 	"github.com/nimcode/nimcode/internal/config"
 	"github.com/nimcode/nimcode/internal/conv"
 	"github.com/nimcode/nimcode/internal/metrics"
@@ -18,6 +19,7 @@ import (
 	"github.com/nimcode/nimcode/internal/review"
 	"github.com/nimcode/nimcode/internal/sessions"
 	"github.com/nimcode/nimcode/internal/tools"
+	"github.com/nimcode/nimcode/internal/verify"
 	"github.com/nimcode/nimcode/internal/workspace"
 )
 
@@ -34,7 +36,7 @@ func (s *stubProvider) Chat(context.Context, provider.Request) (provider.Stream,
 	return nil, errors.New("not used in UI tests")
 }
 
-func testModel(t *testing.T) (*Model, *Approver) {
+func testModel(t testing.TB) (*Model, *Approver) {
 	t.Helper()
 	dir := t.TempDir()
 	cfg := &config.Config{
@@ -485,5 +487,51 @@ func TestContextGauge(t *testing.T) {
 	m.app.Metrics.SetContextTokens(500)
 	if !strings.Contains(m.View(), "50%") {
 		t.Fatal("context utilization gauge missing")
+	}
+}
+
+func TestVerifyReportPanel(t *testing.T) {
+	m, _ := testModel(t)
+	rep := verify.Report{
+		Plan:    verify.Plan{Command: "go test ./..."},
+		Initial: verify.Result{Executed: true, Passed: true},
+		Final:   verify.Result{Executed: true, Passed: true},
+		Success: true,
+	}
+	m, _ = step(t, m, verifyMsg{report: &rep})
+	last := m.items[len(m.items)-1]
+	if last.kind != "verify" || !strings.Contains(last.text, "PASS") {
+		t.Fatalf("verify panel: %+v", last)
+	}
+	if m.verifying || m.state != "idle" {
+		t.Fatalf("state: verifying=%v state=%s", m.verifying, m.state)
+	}
+}
+
+func TestMemoryCountsPanel(t *testing.T) {
+	m, _ := testModel(t)
+	m, _ = step(t, m, memoryCountsMsg{confirmed: 3, proposed: 2})
+	if m.memoryConfirmed != 3 || m.memoryProposed != 2 {
+		t.Fatalf("counts: %d %d", m.memoryConfirmed, m.memoryProposed)
+	}
+	if !strings.Contains(m.View(), "3 confirmed") {
+		t.Fatal("memory counts not rendered")
+	}
+}
+
+func TestBenchmarkResultPanel(t *testing.T) {
+	m, _ := testModel(t)
+	res := bench.Result{
+		Suite: "deterministic", StartedAt: time.Now(),
+		Tasks:     []bench.TaskResult{{Name: "review", Completed: true, TestsPassed: true, Detail: "ok"}},
+		Aggregate: bench.Aggregate{Tasks: 1, CompletionRate: 1, TestPassRate: 1, ReviewPrecision: 1},
+	}
+	m, _ = step(t, m, benchMsg{result: res, path: "/tmp/bench.json"})
+	last := m.items[len(m.items)-1]
+	if last.kind != "verify" || !strings.Contains(last.text, "Benchmark suite: deterministic") || !strings.Contains(last.text, "/tmp/bench.json") {
+		t.Fatalf("benchmark panel: %+v", last)
+	}
+	if m.benchmarking {
+		t.Fatal("still marked as running")
 	}
 }

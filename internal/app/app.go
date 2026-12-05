@@ -16,6 +16,7 @@ import (
 	ctxpkg "github.com/nimcode/nimcode/internal/context"
 	"github.com/nimcode/nimcode/internal/conv"
 	"github.com/nimcode/nimcode/internal/gitx"
+	"github.com/nimcode/nimcode/internal/memory"
 	"github.com/nimcode/nimcode/internal/metrics"
 	"github.com/nimcode/nimcode/internal/orchestra"
 	"github.com/nimcode/nimcode/internal/permissions"
@@ -47,6 +48,7 @@ type App struct {
 	Approver permissions.Approver
 	Recovery *recovery.Engine
 	Team     *orchestra.Orchestrator
+	Memory   *memory.Store
 
 	mu         sync.Mutex
 	idxMu      sync.RWMutex
@@ -121,16 +123,34 @@ func New(ctx context.Context, cfg *config.Config, approver permissions.Approver)
 	}
 	a.Agent = agent.New(prov, a.Exec, agent.ModeAgent, ws.Root)
 	a.Agent.MaxSteps = cfg.MaxSteps
+	a.Agent.HistoryBudget = cfg.HistoryBudget
 	a.Agent.Context = a.Context
 	a.Agent.Metrics = a.Metrics
 	a.Recovery = recovery.New(ws, cfg.DataDir(), a.Git, cfg.Exclude)
-	a.Team = orchestra.New(&orchestra.AgentRunner{Agent: a.Agent})
+	team := orchestra.New(&orchestra.AgentRunner{Agent: a.Agent, Resolve: a.resolveProvider})
+	applyStageConfig(team.Stages, cfg.Team.Models)
+	a.Team = team
 
-	store, err := sessions.Open(cfg.DBPath())
+	var store *sessions.Store
+	if cfg.Session.Encrypt {
+		keyPath := cfg.Session.KeyFile
+		if keyPath == "" {
+			keyPath = filepath.Join(cfg.DataDir(), "session.key")
+		}
+		store, err = sessions.OpenEncrypted(cfg.DBPath(), keyPath)
+	} else {
+		store, err = sessions.Open(cfg.DBPath())
+	}
 	if err != nil {
 		return nil, fmt.Errorf("open session store: %w", err)
 	}
 	a.Store = store
+	mem, err := memory.Open(filepath.Join(cfg.DataDir(), "memory.db"))
+	if err != nil {
+		store.Close()
+		return nil, fmt.Errorf("open project memory: %w", err)
+	}
+	a.Memory = mem
 	sess, err := store.Create(ctx, sessions.Session{
 		Workspace: ws.Root,
 		Provider:  cfg.Provider,
@@ -143,6 +163,60 @@ func New(ctx context.Context, cfg *config.Config, approver permissions.Approver)
 	}
 	a.Session = sess
 	return a, nil
+}
+
+// resolveProvider returns a client for a provider preset. The session provider
+// is returned as-is; other presets get their own client so a stage can use a
+// different endpoint without disturbing the session.
+func (a *App) resolveProvider(name string) (provider.Provider, error) {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if name == "" || name == a.Cfg.Provider {
+		return a.Provider, nil
+	}
+	preset, ok := config.Presets[name]
+	if !ok {
+		return nil, fmt.Errorf("unknown provider preset %q", name)
+	}
+	key := os.Getenv(preset.KeyEnv)
+	reqTimeout, err := a.Cfg.RequestTimeoutDuration()
+	if err != nil {
+		return nil, err
+	}
+	return openai.New(openai.Options{
+		Name:       name,
+		BaseURL:    preset.BaseURL,
+		APIKey:     key,
+		KeyEnv:     preset.KeyEnv,
+		Model:      preset.Model,
+		RequireKey: name != "ollama",
+		HTTP:       &http.Client{Timeout: reqTimeout},
+		OnRetry:    a.Metrics.AddRetry,
+	})
+}
+
+// applyStageConfig overlays per-role model, fallback, budget, and capability
+// settings onto the default specialist stages.
+func applyStageConfig(stages []orchestra.Stage, models map[string]config.StageConfig) {
+	for i := range stages {
+		sc, ok := models[string(stages[i].Role)]
+		if !ok {
+			continue
+		}
+		if sc.Provider != "" {
+			stages[i].Provider = sc.Provider
+		}
+		if sc.Model != "" {
+			stages[i].Model = sc.Model
+		}
+		if len(sc.FallbackModels) > 0 {
+			stages[i].FallbackModels = sc.FallbackModels
+		}
+		if sc.MaxSteps > 0 {
+			stages[i].MaxSteps = sc.MaxSteps
+		}
+		stages[i].TokenBudget = sc.TokenBudget
+		stages[i].Structured = sc.Structured
+	}
 }
 
 // BuildProvider constructs the OpenAI-compatible client for the config.
@@ -183,6 +257,7 @@ func (a *App) Send(ctx context.Context, prompt string, em func(agent.Event)) err
 	if a.Recovery != nil && a.Agent.GetMode() == agent.ModeAgent {
 		task, _ = a.Recovery.Begin(ctx) // best effort: a task without a checkpoint still runs
 	}
+	a.injectMemory(ctx)
 	wrapped := em
 	if task != nil {
 		wrapped = func(ev agent.Event) {
@@ -213,7 +288,48 @@ func (a *App) Send(ctx context.Context, prompt string, em func(agent.Event)) err
 		}
 	}
 	a.persist(ctx)
+	if err == nil {
+		a.proposeTaskMemory(ctx, prompt)
+	}
 	return err
+}
+
+// injectMemory loads human-confirmed project memory into the agent prompt.
+func (a *App) injectMemory(ctx context.Context) {
+	if a.Memory == nil || a.Agent == nil {
+		return
+	}
+	if text, err := a.Memory.ContextText(ctx, 2000); err == nil {
+		a.Agent.ProjectMemory = text
+	}
+}
+
+// proposeTaskMemory records a model-generated task summary as an untrusted
+// proposal. It never enters context until a human confirms it.
+func (a *App) proposeTaskMemory(ctx context.Context, prompt string) {
+	if a.Memory == nil || a.Session == nil {
+		return
+	}
+	hist := a.Agent.History()
+	last := ""
+	for i := len(hist) - 1; i >= 0; i-- {
+		if hist[i].Role == conv.RoleAssistant && strings.TrimSpace(hist[i].Content) != "" {
+			last = hist[i].Content
+			break
+		}
+	}
+	if last == "" {
+		return
+	}
+	if len(last) > 500 {
+		last = last[:500] + "…"
+	}
+	p := prompt
+	if len(p) > 200 {
+		p = p[:200] + "…"
+	}
+	content := "Task: " + p + "\nOutcome: " + last
+	_, _ = a.Memory.ProposeFromModel(ctx, memory.KindTaskSummary, content, "agent", "session:"+a.Session.ID, 0.35)
 }
 
 // RunTeam executes the specialist pipeline, forwarding agent events. Stage
@@ -223,6 +339,7 @@ func (a *App) RunTeam(ctx context.Context, task string, em func(agent.Event)) er
 	if a.Team == nil {
 		return fmt.Errorf("team orchestration is not configured")
 	}
+	a.injectMemory(ctx)
 	emit := func(ev agent.Event) {
 		if em != nil {
 			em(ev)
@@ -629,6 +746,9 @@ func (a *App) Review(ctx context.Context, useModel bool) (review.Report, error) 
 	a.Provider.SetModel(a.Cfg.ReviewerModel)
 	defer a.Provider.SetModel(prev)
 	lr := &review.LLMReviewer{Provider: a.Provider}
+	if a.Provider.Capabilities().Structured {
+		lr.ResponseFormat = map[string]any{"type": "json_object"}
+	}
 	findings, rejected, rerr := lr.Review(ctx, patch, contents)
 	if rerr != nil {
 		return rep, fmt.Errorf("model review: %w", rerr)
@@ -768,7 +888,14 @@ func (a *App) Close() error {
 		_ = a.Store.Update(context.Background(), a.Session)
 	}
 	if a.Store != nil {
-		return a.Store.Close()
+		err := a.Store.Close()
+		if a.Memory != nil {
+			_ = a.Memory.Close()
+		}
+		return err
+	}
+	if a.Memory != nil {
+		return a.Memory.Close()
 	}
 	return nil
 }

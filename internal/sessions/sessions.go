@@ -38,12 +38,31 @@ type Session struct {
 
 // Store is the SQLite session database.
 type Store struct {
-	db   *sql.DB
-	path string
+	db     *sql.DB
+	path   string
+	cipher *contentCipher
 }
 
 // Open creates or opens the database at path.
 func Open(path string) (*Store, error) {
+	return open(path, nil)
+}
+
+// OpenEncrypted opens the database and encrypts message content at rest with
+// a key stored at keyPath. Existing plaintext rows remain readable.
+func OpenEncrypted(path, keyPath string) (*Store, error) {
+	key, err := loadOrCreateKey(keyPath)
+	if err != nil {
+		return nil, err
+	}
+	cc, err := newContentCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	return open(path, cc)
+}
+
+func open(path string, cc *contentCipher) (*Store, error) {
 	if path == "" || path == ":memory:" {
 		path = ":memory:"
 	} else {
@@ -57,7 +76,7 @@ func Open(path string) (*Store, error) {
 	}
 	db.SetMaxOpenConns(1)
 	db.SetConnMaxLifetime(0)
-	s := &Store{db: db, path: path}
+	s := &Store{db: db, path: path, cipher: cc}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	for _, pragma := range []string{
@@ -182,10 +201,23 @@ func (s *Store) AppendMessage(ctx context.Context, sessionID string, m conv.Mess
 	if len(m.ToolCalls) > 0 {
 		toolCalls = string(calls)
 	}
+	content := redact.String(m.Content, nil)
+	if s.cipher != nil {
+		content, err = s.cipher.encrypt(content)
+		if err != nil {
+			return err
+		}
+		if toolCalls != "" {
+			toolCalls, err = s.cipher.encrypt(toolCalls)
+			if err != nil {
+				return err
+			}
+		}
+	}
 	_, err = s.db.ExecContext(ctx, `INSERT INTO messages
 (id, session_id, seq, role, content, name, tool_call_id, tool_calls, created_at)
 VALUES (?,?,?,?,?,?,?,?,?)`,
-		m.ID, sessionID, seq, m.Role, redact.String(m.Content, nil), m.Name, m.ToolCallID, toolCalls, ts(m.CreatedAt))
+		m.ID, sessionID, seq, m.Role, content, m.Name, m.ToolCallID, toolCalls, ts(m.CreatedAt))
 	if err != nil {
 		return err
 	}
@@ -217,6 +249,16 @@ FROM messages WHERE session_id=? ORDER BY seq`, sessionID)
 		var toolCalls, created string
 		if err := rows.Scan(&m.ID, &m.Role, &m.Content, &m.Name, &m.ToolCallID, &toolCalls, &created); err != nil {
 			return nil, err
+		}
+		if s.cipher != nil {
+			if m.Content, err = s.cipher.decrypt(m.Content); err != nil {
+				return nil, fmt.Errorf("decrypt message %s: %w", m.ID, err)
+			}
+			if toolCalls != "" {
+				if toolCalls, err = s.cipher.decrypt(toolCalls); err != nil {
+					return nil, fmt.Errorf("decrypt tool calls for %s: %w", m.ID, err)
+				}
+			}
 		}
 		if toolCalls != "" {
 			if err := json.Unmarshal([]byte(toolCalls), &m.ToolCalls); err != nil {
