@@ -1,0 +1,44 @@
+version: 2
+
+project_name: nimcode
+
+before:
+  hooks:
+    - go mod verify
+
+builds:
+  - id: nimcode
+    main: ./cmd/nimcode
+    binary: nimcode
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+      - -X github.com/nimcode/nimcode/internal/version.Version={{ .Version }}
+      - -X github.com/nimcode/nimcode/internal/version.Commit={{ .ShortCommit }}
+      - -X github.com/nimcode/nimcode/internal/version.Date={{ .CommitDate.Format "2006-01-02T15:04:05Z07:00" }}
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+
+archives:
+  - name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+
+checksum:
+  name_template: checksums.txt
+
+release:
+  disable: true
+
+changelog:
+  disable: true

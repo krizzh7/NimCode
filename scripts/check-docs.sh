@@ -1,0 +1,33 @@
+#!/usr/bin/env sh
+# Validate that required documentation exists and relative links resolve.
+set -eu
+cd "$(dirname "$0")/.."
+
+required="README.md README_SHORT.md README_DEVELOPER.md README_ARCHITECTURE.md README_SECURITY.md CONTRIBUTING.md SECURITY.md SUPPORT.md CHANGELOG.md docs/architecture.md docs/security.md docs/integration-testing.md docs/release-readiness-3.1.md"
+bad=0
+for f in $required; do
+  if [ ! -f "$f" ]; then
+    echo "missing required document: $f"
+    bad=1
+  fi
+done
+
+# Check relative Markdown links in the top-level documents.
+for md in README.md README_SHORT.md README_DEVELOPER.md CONTRIBUTING.md SECURITY.md SUPPORT.md; do
+  [ -f "$md" ] || continue
+  links=$(grep -oE '\]\([^)#]+' "$md" | sed 's/^](//' || true)
+  for link in $links; do
+    case "$link" in
+      http*|mailto:*|"") continue ;;
+    esac
+    if [ ! -e "$link" ]; then
+      echo "broken relative link in $md: $link"
+      bad=1
+    fi
+  done
+done
+
+if [ "$bad" -ne 0 ]; then
+  exit 1
+fi
+echo "documentation checks passed"
