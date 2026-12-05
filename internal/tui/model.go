@@ -337,6 +337,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.vp, cmd = m.vp.Update(msg)
 		return m, cmd
 
+	case runResultMsg:
+		o := msg.outcome
+		c := o.Call
+		m.items = append(m.items, chatItem{kind: "tool", call: &c, outcome: &o, state: outcomeState(o), at: time.Now()})
+		m.renderItems()
+		m.vp.GotoBottom()
+		return m, nil
+
 	case tea.KeyMsg:
 		return m.handleKey(msg)
 	}

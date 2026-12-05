@@ -585,3 +585,28 @@ func TestComparePanel(t *testing.T) {
 		t.Fatalf("state: comparing=%v state=%s", m.comparing, m.state)
 	}
 }
+
+func TestDashboardMouseHotspots(t *testing.T) {
+	m, _ := testModel(t)
+	_ = m.View()
+	if len(m.hotspots) < 9 {
+		t.Fatalf("expected nav and card hotspots, got %d", len(m.hotspots))
+	}
+	home := m.hotspots[0]
+	m, _ = step(t, m, tea.MouseMsg{X: home.x0, Y: home.y0, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	if m.statusMsg != "home" {
+		t.Fatalf("home nav did not activate: %q", m.statusMsg)
+	}
+	_ = m.View()
+	card := m.hotspots[5] // first shortcut card: /help
+	m, _ = step(t, m, tea.MouseMsg{X: card.x0, Y: card.y0, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	found := false
+	for _, it := range m.items {
+		if it.kind == "notice" && strings.Contains(it.text, "Commands") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("clicking the /help card did not execute /help")
+	}
+}
