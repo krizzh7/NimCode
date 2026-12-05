@@ -26,6 +26,7 @@ import (
 	"github.com/nimcode/nimcode/internal/review"
 	"github.com/nimcode/nimcode/internal/sandbox"
 	"github.com/nimcode/nimcode/internal/sessions"
+	"github.com/nimcode/nimcode/internal/skills"
 	"github.com/nimcode/nimcode/internal/tools"
 	"github.com/nimcode/nimcode/internal/workspace"
 )
@@ -49,16 +50,18 @@ type App struct {
 	Recovery *recovery.Engine
 	Team     *orchestra.Orchestrator
 	Memory   *memory.Store
+	Skills   *skills.Set
 
-	mu         sync.Mutex
-	idxMu      sync.RWMutex
-	recoveryMu sync.Mutex
-	lastTask   *recovery.Task
-	lastPlan   *recovery.Plan
-	saved      int
-	lastInput  int
-	lastOutput int
-	closed     bool
+	mu          sync.Mutex
+	idxMu       sync.RWMutex
+	recoveryMu  sync.Mutex
+	lastTask    *recovery.Task
+	lastPlan    *recovery.Plan
+	activeSkill string
+	saved       int
+	lastInput   int
+	lastOutput  int
+	closed      bool
 }
 
 // New builds the runtime. Indexing failures are recorded but do not prevent
@@ -82,6 +85,11 @@ func New(ctx context.Context, cfg *config.Config, approver permissions.Approver)
 	if repo, ok := gitx.Detect(ws.Root); ok {
 		a.Git = repo
 	}
+	skillSet, _ := skills.Load([]string{
+		filepath.Join(ws.Root, ".nimcode", "skills"),
+		filepath.Join(cfg.DataDir(), "skills"),
+	})
+	a.Skills = skillSet
 
 	a.Perm = permissions.NewEngine()
 	a.Perm.SetAuto(cfg.AutoApprove)
@@ -272,7 +280,11 @@ func (a *App) Send(ctx context.Context, prompt string, em func(agent.Event)) err
 			}
 		}
 	}
-	err := a.Agent.Run(ctx, prompt, wrapped)
+	runPrompt := prompt
+	if skillPrompt := a.takeSkillPrompt(); skillPrompt != "" {
+		runPrompt = skillPrompt + "\n\nUser request:\n" + prompt
+	}
+	err := a.Agent.Run(ctx, runPrompt, wrapped)
 	if task != nil {
 		if err != nil {
 			plan, perr := task.Finish(false)
@@ -295,6 +307,47 @@ func (a *App) Send(ctx context.Context, prompt string, em func(agent.Event)) err
 		a.proposeTaskMemory(ctx, prompt)
 	}
 	return err
+}
+
+// ActivateSkill applies a skill to the next request.
+func (a *App) ActivateSkill(name string) error {
+	if a.Skills == nil {
+		return fmt.Errorf("skills are unavailable")
+	}
+	sk, ok := a.Skills.Get(name)
+	if !ok {
+		return fmt.Errorf("unknown skill %q", name)
+	}
+	a.mu.Lock()
+	a.activeSkill = sk.Name
+	a.mu.Unlock()
+	return nil
+}
+
+// ClearSkill removes a pending skill.
+func (a *App) ClearSkill() {
+	a.mu.Lock()
+	a.activeSkill = ""
+	a.mu.Unlock()
+}
+
+// ActiveSkill returns the skill waiting to be applied.
+func (a *App) ActiveSkill() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.activeSkill
+}
+
+func (a *App) takeSkillPrompt() string {
+	a.mu.Lock()
+	name := a.activeSkill
+	a.activeSkill = ""
+	a.mu.Unlock()
+	if name == "" || a.Skills == nil {
+		return ""
+	}
+	p, _ := a.Skills.Prompt(name)
+	return p
 }
 
 // injectMemory loads human-confirmed project memory into the agent prompt.
