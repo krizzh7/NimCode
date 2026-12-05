@@ -137,19 +137,3 @@ func (r *AgentRunner) runOnce(ctx context.Context, req StageRequest, emit func(a
 	}
 	return b.String(), toolCalls, inputTokens, outputTokens, err
 }
-
-func appendUnique(list []string, values ...string) []string {
-	for _, v := range values {
-		found := false
-		for _, x := range list {
-			if x == v {
-				found = true
-				break
-			}
-		}
-		if !found {
-			list = append(list, v)
-		}
-	}
-	return list
-}

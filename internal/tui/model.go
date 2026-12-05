@@ -93,7 +93,7 @@ type Model struct {
 }
 
 type agentEventMsg agent.Event
-type agentDoneMsg struct{ err error }
+type agentDoneMsg struct{}
 type gitInfoMsg struct {
 	branch  string
 	changed int

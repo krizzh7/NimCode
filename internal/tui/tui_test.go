@@ -255,6 +255,9 @@ func TestApprovalDeny(t *testing.T) {
 		t.Fatal("no request")
 	}
 	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEsc})
+	if m.approval != nil {
+		t.Fatal("approval overlay was not dismissed")
+	}
 	select {
 	case c := <-got:
 		if c != permissions.ChoiceDeny {
