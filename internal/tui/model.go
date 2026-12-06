@@ -68,14 +68,17 @@ type Model struct {
 	events       chan agent.Event
 	cancel       context.CancelFunc
 
-	history   []string
-	histIdx   int
-	browsing  bool
-	sidebarOn bool
-	palette   palette
-	approval  *permissions.Request
-	confirm   *confirmState
-	statusMsg string
+	history      []string
+	histIdx      int
+	browsing     bool
+	sidebarOn    bool
+	palette      palette
+	suggestOpen  bool
+	suggestList  []suggestion
+	suggestIndex int
+	approval     *permissions.Request
+	confirm      *confirmState
+	statusMsg    string
 
 	usageIn, usageOut int
 	gitBranch         string
@@ -107,7 +110,15 @@ type Model struct {
 	hoverID      string
 	panel        string
 	pulse        int
-	memMB        int64
+
+	runActive  bool
+	runStart   time.Time
+	runCommand string
+	runTools   int
+	runIn      int
+	runOut     int
+	runs       []runStat
+	memMB      int64
 }
 
 type agentEventMsg agent.Event
@@ -435,6 +446,23 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
+	if m.suggestOpen {
+		switch msg.String() {
+		case "up":
+			m.moveSuggestion(-1)
+			return m, nil
+		case "down":
+			m.moveSuggestion(1)
+			return m, nil
+		case "tab":
+			m.acceptSuggestion()
+			return m, nil
+		case "esc":
+			m.suggestOpen = false
+			return m, nil
+		}
+	}
+
 	switch msg.String() {
 	case "ctrl+c":
 		if m.streaming && m.cancel != nil {
@@ -447,6 +475,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.palette.open = true
 		m.palette.query = ""
 		m.palette.selected = 0
+		m.suggestOpen = false
 		return m, nil
 	case "ctrl+b":
 		m.toggleSidebar()
@@ -504,6 +533,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(msg)
+	m.refreshSuggestions()
 	m.layout()
 	return m, cmd
 }
@@ -661,6 +691,7 @@ func (m *Model) historyMove(dir string) bool {
 			m.histIdx--
 			m.input.SetValue(m.history[m.histIdx])
 			m.input.CursorEnd()
+			m.suggestOpen = false
 			return true
 		}
 		return true
@@ -675,6 +706,7 @@ func (m *Model) historyMove(dir string) bool {
 		m.browsing = false
 	}
 	m.input.CursorEnd()
+	m.suggestOpen = false
 	return true
 }
 
@@ -714,6 +746,10 @@ func (m *Model) submit() tea.Cmd {
 		return m.executeSlash(raw)
 	}
 	m.items = append(m.items, chatItem{kind: "user", text: raw, at: time.Now()})
+	m.runActive = true
+	m.runStart = time.Now()
+	m.runCommand = raw
+	m.runTools, m.runIn, m.runOut = 0, 0, 0
 	return m.startRun(func(ctx context.Context, em func(agent.Event)) error {
 		return m.app.Send(ctx, raw, em)
 	})
@@ -755,6 +791,9 @@ func (m *Model) handleAgentEvent(ev agent.Event) tea.Cmd {
 			m.items = append(m.items, chatItem{kind: "tool", call: &c, state: "running", at: time.Now()})
 			m.assistantIdx = -1
 			m.activityAdd("→ " + c.Name)
+			if m.runActive {
+				m.runTools++
+			}
 			m.renderItems()
 		}
 	case agent.EventToolEnd:
@@ -785,6 +824,10 @@ func (m *Model) handleAgentEvent(ev agent.Event) tea.Cmd {
 		if ev.Usage != nil {
 			m.usageIn += ev.Usage.InputTokens
 			m.usageOut += ev.Usage.OutputTokens
+			if m.runActive {
+				m.runIn += ev.Usage.InputTokens
+				m.runOut += ev.Usage.OutputTokens
+			}
 		}
 	case agent.EventState:
 		if m.state != string(ev.State) {
@@ -804,9 +847,45 @@ func (m *Model) handleAgentEvent(ev agent.Event) tea.Cmd {
 		m.cancel = nil
 		m.state = string(ev.State)
 		m.activityAdd("done: " + m.state)
+		if m.runActive {
+			m.finishRun(m.state)
+			m.runActive = false
+		}
 		m.renderItems()
 	}
 	return waitForEvent(m.events)
+}
+
+// runStat is one completed agent run.
+type runStat struct {
+	Command  string
+	Session  string
+	Model    string
+	Start    time.Time
+	Duration time.Duration
+	In       int
+	Out      int
+	Tools    int
+	Result   string
+}
+
+// finishRun records a completed run and posts a summary with real values.
+func (m *Model) finishRun(result string) {
+	dur := time.Since(m.runStart)
+	session := "-"
+	if m.app.Session != nil {
+		session = m.app.Session.Alias
+	}
+	stat := runStat{
+		Command: truncate(m.runCommand, 60), Session: session, Model: m.app.Cfg.Model,
+		Start: m.runStart, Duration: dur, In: m.runIn, Out: m.runOut, Tools: m.runTools, Result: result,
+	}
+	m.runs = append([]runStat{stat}, m.runs...)
+	if len(m.runs) > 50 {
+		m.runs = m.runs[:50]
+	}
+	m.notice(fmt.Sprintf("run summary · %s · %s · %d tool(s) · in %d / out %d tokens · %s",
+		dur.Round(100*time.Millisecond), m.app.Cfg.Model, m.runTools, m.runIn, m.runOut, result))
 }
 
 func outcomeState(o tools.Outcome) string {
@@ -862,7 +941,12 @@ func (m *Model) View() string {
 	}
 	composer := m.composerView()
 	status := m.statusView()
-	return lipgloss.JoinVertical(lipgloss.Left, header, main, composer, status)
+	parts := []string{header, main}
+	if m.suggestOpen {
+		parts = append(parts, m.suggestionView())
+	}
+	parts = append(parts, composer, status)
+	return lipgloss.JoinVertical(lipgloss.Left, parts...)
 }
 
 func (m *Model) layout() {
@@ -876,7 +960,7 @@ func (m *Model) layout() {
 	}
 	m.vp.Width = contentW
 	m.input.SetWidth(m.width - 6)
-	h := m.height - 1 - 1 - m.composerHeight()
+	h := m.height - 1 - 1 - m.composerHeight() - m.suggestionHeight()
 	if h < 3 {
 		h = 3
 	}
@@ -889,6 +973,35 @@ func (m *Model) composerHeight() int {
 		lines = 6
 	}
 	return lines + 3 // border + hint footer
+}
+
+func (m *Model) suggestionHeight() int {
+	if !m.suggestOpen {
+		return 0
+	}
+	n := len(m.suggestList)
+	if n > 6 {
+		n = 6
+	}
+	return n
+}
+
+func (m *Model) suggestionView() string {
+	max := len(m.suggestList)
+	if max > 6 {
+		max = 6
+	}
+	lines := make([]string, 0, max)
+	for i := 0; i < max; i++ {
+		it := m.suggestList[i]
+		line := truncate(fmt.Sprintf("%-26s %s", it.value, it.description), m.width-4)
+		if i == m.suggestIndex {
+			lines = append(lines, m.styles.PaletteSel.Render(" "+line))
+		} else {
+			lines = append(lines, m.styles.Muted.Render(" "+line))
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 func (m *Model) sidebarWidth() int {
@@ -1005,7 +1118,14 @@ func (m *Model) statusView() string {
 		}
 		right += "  "
 	}
-	right += fmt.Sprintf("%s · %dMB", ws, m.memMB)
+	snap := m.app.Metrics.Snapshot()
+	ctxText := ""
+	if snap.ContextBudget > 0 {
+		ctxText = fmt.Sprintf("ctx %.0f%% · ", float64(snap.ContextTokens)/float64(snap.ContextBudget)*100)
+	} else if snap.ContextTokens > 0 {
+		ctxText = fmt.Sprintf("ctx %d · ", snap.ContextTokens)
+	}
+	right += fmt.Sprintf("%s%s · %dMB", ctxText, ws, m.memMB)
 	hints := "  ctrl+p commands · ctrl+o tools · tab focus · /help"
 	if m.width < 110 {
 		hints = ""

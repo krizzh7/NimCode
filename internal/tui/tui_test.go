@@ -774,3 +774,128 @@ func TestSlashHandlersDoNotPanicWithoutArgs(t *testing.T) {
 		}
 	}
 }
+
+func TestComposerHints(t *testing.T) {
+	m, _ := testModel(t)
+	if !strings.Contains(m.View(), "enter send") {
+		t.Fatal("default composer hints missing")
+	}
+	m = typeText(t, m, "/int")
+	if v := m.View(); !strings.Contains(v, "/integrate") {
+		t.Fatalf("live command hint missing /integrate:\n%s", v)
+	}
+	m = typeText(t, m, "zzz")
+	if v := m.View(); !strings.Contains(v, "no matching command") {
+		t.Fatal("unknown command hint not shown")
+	}
+}
+
+func TestHeaderShowsSessionAlias(t *testing.T) {
+	m, _ := testModel(t)
+	if m.app.Session == nil || m.app.Session.Alias == "" {
+		t.Fatal("test session has no alias")
+	}
+	if !strings.Contains(m.View(), m.app.Session.Alias) {
+		t.Fatalf("header does not show %q", m.app.Session.Alias)
+	}
+}
+
+func TestComposerMetrics(t *testing.T) {
+	m, _ := testModel(t)
+	m = typeText(t, m, "hello")
+	if !strings.Contains(m.View(), "5 chars") {
+		t.Fatal("character count missing")
+	}
+}
+
+func TestSlashSuggestionNavigation(t *testing.T) {
+	m, _ := testModel(t)
+	m = typeText(t, m, "/")
+	if !m.suggestOpen || len(m.suggestList) == 0 {
+		t.Fatal("typing / did not open suggestions")
+	}
+	m = typeText(t, m, "int")
+	found := false
+	for _, s := range m.suggestList {
+		if s.value == "/integrate" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("/integrate not suggested: %+v", m.suggestList)
+	}
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyTab})
+	if m.input.Value() != "/integrate " {
+		t.Fatalf("tab completion: %q", m.input.Value())
+	}
+}
+
+func TestArgumentSuggestions(t *testing.T) {
+	m, _ := testModel(t)
+	m = typeText(t, m, "/integrate ")
+	found := false
+	for _, s := range m.suggestList {
+		if s.value == "create" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("argument suggestions missing: %+v", m.suggestList)
+	}
+}
+
+func TestSuggestionEscapeAndNormalText(t *testing.T) {
+	m, _ := testModel(t)
+	m = typeText(t, m, "/")
+	if !m.suggestOpen {
+		t.Fatal("suggestions did not open")
+	}
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEsc})
+	if m.suggestOpen {
+		t.Fatal("escape did not dismiss suggestions")
+	}
+	m.input.SetValue("")
+	m = typeText(t, m, "hello")
+	if m.suggestOpen {
+		t.Fatal("suggestions opened for normal text")
+	}
+}
+
+func TestRunSummaryAndHistory(t *testing.T) {
+	m, _ := testModel(t)
+	m.events = make(chan agent.Event, 8)
+	m.runActive = true
+	m.runStart = time.Now().Add(-2 * time.Second)
+	m.runCommand = "explain the parser"
+
+	call := tools.Call{ID: "c1", Name: "read_file", Arguments: `{"path":"a.go"}`}
+	m, _ = step(t, m, agentEventMsg(agent.Event{Kind: agent.EventToolStart, Call: &call}))
+	m, _ = step(t, m, agentEventMsg(agent.Event{Kind: agent.EventUsage, Usage: &provider.Usage{InputTokens: 10, OutputTokens: 4}}))
+	m, _ = step(t, m, agentEventMsg(agent.Event{Kind: agent.EventDone, State: agent.StateDone}))
+
+	if len(m.runs) != 1 {
+		t.Fatalf("runs: %d", len(m.runs))
+	}
+	r := m.runs[0]
+	if r.Tools != 1 || r.In != 10 || r.Out != 4 || r.Result != "done" {
+		t.Fatalf("run stat: %+v", r)
+	}
+	if r.Duration < time.Second {
+		t.Fatalf("duration not measured: %s", r.Duration)
+	}
+	found := false
+	for _, it := range m.items {
+		if it.kind == "notice" && strings.Contains(it.text, "run summary") && strings.Contains(it.text, "in 10 / out 4") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("run summary notice missing")
+	}
+	m = typeText(t, m, "/runs")
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+	last := m.items[len(m.items)-1]
+	if !strings.Contains(last.text, "explain the parser") {
+		t.Fatalf("/runs output: %q", last.text)
+	}
+}
