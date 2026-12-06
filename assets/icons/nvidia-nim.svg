@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" role="img" aria-label="nvidia-nim icon">
+  <rect width="64" height="64" rx="14" fill="#11161d" stroke="#30363d"/>
+  <g fill="none" stroke="#76b900" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect x="16" y="16" width="32" height="32" rx="6"/><path d="M24 32 h16 M32 24 v16"/><path d="M12 24 h4 M12 32 h4 M12 40 h4 M48 24 h4 M48 32 h4 M48 40 h4"/></g>
+</svg>

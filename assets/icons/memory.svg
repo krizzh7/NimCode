@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" role="img" aria-label="memory icon">
+  <rect width="64" height="64" rx="14" fill="#11161d" stroke="#30363d"/>
+  <g fill="none" stroke="#cba6f7" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="32" cy="18" rx="15" ry="6"/><path d="M17 18 v26 c0 3 7 6 15 6 s15 -3 15 -6 v-26"/><path d="M17 31 c0 3 7 6 15 6 s15 -3 15 -6"/></g>
+</svg>

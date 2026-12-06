@@ -23,6 +23,11 @@ type Theme struct {
 // Themes are the built-in palettes.
 var Themes = []Theme{
 	{
+		Name: "obsidian", BG: "#080810", FG: "#E6E6F0", Muted: "#6B6B85", Accent: "#793BFF",
+		Accent2: "#A78BFA", Success: "#4ADE80", Warn: "#FBBF24", Error: "#F87171",
+		Border: "#2A2A3D", User: "#A78BFA", Assistant: "#E6E6F0", Tool: "#A78BFA", Glamour: "dracula",
+	},
+	{
 		Name: "mocha", BG: "#1e1e2e", FG: "#cdd6f4", Muted: "#7f849c", Accent: "#89b4fa",
 		Accent2: "#cba6f7", Success: "#a6e3a1", Warn: "#f9e2af", Error: "#f38ba8",
 		Border: "#45475a", User: "#89b4fa", Assistant: "#cdd6f4", Tool: "#94e2d5", Glamour: "dark",

@@ -1,107 +1,324 @@
-# NimCode
+<p align="center">
+  <img src="assets/hero-banner.svg" alt="NimCode — One Terminal. Multiple Models. Verified Code." width="100%">
+</p>
 
-**Intelligence. Engineering. Inside your terminal.**
+<p align="center">
+  <img alt="Version 3.1.0-dev" src="https://img.shields.io/badge/version-3.1.0--dev-76b900">
+  <img alt="Go 1.26+" src="https://img.shields.io/badge/Go-1.26+-00ADD8?logo=go&amp;logoColor=white">
+  <img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue">
+  <img alt="Platforms: Linux, macOS, Windows" src="https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-30363d">
+</p>
 
-NimCode is a terminal AI coding agent and development environment written in Go.
-It understands a workspace, plans and executes engineering tasks, edits files,
-runs commands, works with Git, and streams everything through a responsive
-Bubble Tea interface. It is a single static binary: no Python, Node.js, browser,
-or separate runtime is required.
+<p align="center">
+  <b>NVIDIA NIM</b> is the default provider · <code>https://integrate.api.nvidia.com/v1</code>
+</p>
 
-```
-┌──────────────────────────────────────────────────────────────┐
-│ NimCode  Intelligence. Engineering…        model · provider ● │
-├────────────────────────────────────────────┬─────────────────┤
-│  conversation                              │ MODEL           │
-│  (streamed Markdown, tool cards, diffs)     │ PROVIDER        │
-│                                            │ TOKENS          │
-│                                            │ CONTEXT         │
-│                                            │ GIT             │
-├────────────────────────────────────────────┴─────────────────┤
-│ › composer (multiline)                                        │
-├──────────────────────────────────────────────────────────────┤
-│ state │ hints                            workspace · branch   │
-└──────────────────────────────────────────────────────────────┘
-```
+<p align="center">
+  <b>NimCode</b> is an intelligent terminal coding agent that orchestrates AI models,
+  understands your codebase, executes controlled tools, reviews changes, runs
+  verification, and helps recover safely.
+</p>
 
-## Features
-
-- **Real tool-using agent** with an iterative reason → act → observe loop,
-  a configurable step limit (default 20), cancellation, and structured errors.
-- **Specialist team orchestration:** a sequential architect → developer →
-  reviewer → testing → security pipeline (`/team`), with per-stage modes, step
-  budgets, completion criteria, and file-overlap detection.
-- **Independent review engine:** deterministic diff rules plus validated model
-  findings, severity levels, and file:line references (`/review`, `nimcode review`).
-- **Task checkpoints and recovery:** failed tasks can be inspected and restored
-  file-by-file without discarding unrelated or post-task user changes (`/recover`).
-- **Four modes:** `agent` (autonomous), `plan` (read-only planning), `ask`
-  (read-only Q&A), and `review` (severity-ranked change review).
-- **Provider independence:** NVIDIA NIM (default), OpenAI, OpenRouter, Ollama,
-  and any OpenAI-compatible endpoint, including SSE streaming and streamed
-  tool-call argument accumulation.
-- **Workspace intelligence:** persistent incremental indexing, `.gitignore`
-  handling, language/symbol/import extraction, dependency graph, cross-file
-  references, change-impact analysis, related-test discovery, architectural
-  boundary detection, build system detection, relevance scoring, and
-  token-budgeted context packing.
-- **Autonomous verification and repair:** detects the project's test runner,
-  executes it, parses failures, attributes them to changed files, and repairs
-  within strict iteration limits and recovery checkpoints (`/verify`,
-  `nimcode verify`).
-- **Persistent project memory:** architecture decisions, conventions,
-  dependencies, instructions, task summaries, and unresolved issues with
-  provenance, timestamps, and confidence. Model-generated memories stay
-  unconfirmed until a human trusts them (`/memory`, `nimcode memory`).
-- **Benchmark laboratory:** repeatable deterministic and real-model suites
-  measuring completion, test pass rate, review precision, false positives,
-  recovery, tokens, time, and provider latency, persisted and shown by
-  `/benchmark` (`nimcode benchmark`).
-- **Multi-model orchestration:** per-stage provider, model, fallback list,
-  token budget, and structured-output request, plus an independent reviewer
-  model/provider.
-- **Model comparison:** the same prompt against several configured models,
-  read-only and isolated, reporting latency, time to first token, token usage,
-  and per-model failures (`/compare`, `nimcode compare`).
-- **Architecture explorer:** dependency graph summary and per-file imports,
-  direct dependents, transitive impact, related tests, and boundaries
-  (`/deps`, `nimcode deps`).
-- **13 tools:** read/write/edit file, list/search files, shell, Git status,
-  diff, log, branch, create branch, commit, and checkpoint restore.
-- **Defense in depth:** canonical-path workspace containment, strict tool
-  argument validation, a centralized permission engine, and always-explicit
-  approval for destructive operations.
-- **Git-native:** status, diffs, branches, commits, and hidden-ref checkpoints
-  with restore.
-- **Durable sessions** in SQLite with resume, search, export (Markdown/JSON),
-  and deletion.
-- **Polished TUI:** Catppuccin Mocha (default), Tokyo Night, and Monochrome
-  themes; command palette; sidebar with context gauge, activity timeline, tool
-  history, and review counts; streaming viewport; tool cards with diffs and
-  card navigation; inline approval prompts; responsive layout.
-
-## Installation
-
-### Release installer (Linux/macOS)
-
-Once a public release has been published:
+<p align="center">
+  <a href="#installation--quick-start">Install</a> ·
+  <a href="docs/first-install.md">Getting started</a> ·
+  <a href="docs/provider-setup.md">Providers</a> ·
+  <a href="docs/architecture.md">Architecture</a> ·
+  <a href="SECURITY.md">Security</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a>
+</p>
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/krizzh7/NimCode/master/scripts/install.sh | sh
+# Build from source (the release installer is available after the first public release)
+git clone https://github.com/krizzh7/NimCode && cd NimCode
+go build -trimpath -o nimcode ./cmd/nimcode && install -m 0755 nimcode ~/.local/bin/nimcode
 ```
 
-The installer detects OS/architecture, downloads the official release archive,
-verifies its SHA-256 checksum, and installs to `~/.local/bin`. It never executes
-the downloaded binary. Pin a version with `--version`, choose a directory with
-`--dir`, and pass `--force` to overwrite non-interactively.
+---
 
-Until a release exists, this command cannot succeed; use the source install
-below. See [docs/first-install.md](docs/first-install.md) for Windows and a
-step-by-step walkthrough.
+## The NimCode promise
 
-### From source
+<table>
+<tr>
+<td width="50%" valign="top">
+  <img src="assets/icons/multi-model.svg" width="44" alt="">
+  <p><b>Multi-model intelligence</b><br>
+  Every specialist stage can use its own provider and model, with ordered
+  fallbacks that trigger only before any output, per-stage step and token
+  budgets, and structured output when the endpoint supports it.</p>
+</td>
+<td width="50%" valign="top">
+  <img src="assets/icons/nvidia-nim.svg" width="44" alt="">
+  <p><b>NVIDIA NIM integration</b><br>
+  NVIDIA NIM is the default provider configuration, speaking the
+  OpenAI-compatible API at <code>https://integrate.api.nvidia.com/v1</code>
+  with your own <code>NVIDIA_API_KEY</code>. Other providers can join the same
+  orchestration.</p>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+  <img src="assets/icons/verification.svg" width="44" alt="">
+  <p><b>Autonomous verification</b><br>
+  NimCode detects your test runner, executes it, parses failures, attributes
+  them to changed files, and repairs within strict iteration limits and
+  recovery checkpoints. A test is never reported as passing unless it ran.</p>
+</td>
+<td width="50%" valign="top">
+  <img src="assets/icons/architecture.svg" width="44" alt="">
+  <p><b>Architecture intelligence</b><br>
+  Incremental indexing, symbol and import reverse indexes, a dependency graph
+  with change-impact analysis, related-test discovery, and boundary detection
+  (cycles, test leakage, high fan-in).</p>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+  <img src="assets/icons/memory.svg" width="44" alt="">
+  <p><b>Persistent project memory</b><br>
+  Decisions, conventions, dependencies, instructions, task summaries, and open
+  issues are stored with provenance and confidence. Model-generated memories
+  stay untrusted until a human confirms them.</p>
+</td>
+<td width="50%" valign="top">
+  <img src="assets/icons/recovery.svg" width="44" alt="">
+  <p><b>Safe recovery</b><br>
+  Task-scoped workspace snapshots record a baseline before changes. Failed
+  tasks are attributed file by file, restored only when untouched since, and
+  conflicts or unrelated work are preserved, never silently discarded.</p>
+</td>
+</tr>
+</table>
 
-Requirements: Go 1.25+ (the module toolchain may select a newer version).
+---
+
+## NVIDIA NIM integration
+
+NVIDIA NIM is NimCode's **default provider configuration**. NimCode talks to
+NVIDIA's OpenAI-compatible chat completions API over HTTPS with SSE streaming;
+it is an independent open-source project and is **not** an NVIDIA product.
+
+<p align="center">
+  <img src="assets/nim-integration.svg" alt="NimCode provider architecture: NimCode to provider layer to NVIDIA NIM or other OpenAI-compatible endpoints" width="100%">
+</p>
+
+**Endpoint and credentials**
+
+```bash
+export NVIDIA_API_KEY="your-api-key"   # required; NimCode never bundles a key
+nimcode
+```
+
+- Base URL: `https://integrate.api.nvidia.com/v1`
+- Key variable: `NVIDIA_API_KEY` (read from the environment only; config files
+  containing secrets are rejected)
+- Model selection: `--model <name>`, `NIMCODE_MODEL`, or `/model` in the TUI.
+  `nimcode config` shows the resolved model; the default comes from
+  `internal/config`.
+
+**Fallbacks and multi-provider stages**
+
+```yaml
+team:
+  models:
+    architect: {model: "nvidia/nemotron-3.5-lightning-30b-a3b", max_steps: 4}
+    developer:
+      model: "nvidia/nemotron-3.5-lightning-30b-a3b"
+      fallback_models: ["nvidia/nemotron-3.5-bolt-e4b"]
+      token_budget: 60000
+    reviewer:  {provider: openai, model: gpt-4o-mini}
+    testing:   {max_steps: 10}
+    security:  {max_steps: 6, structured: true}
+```
+
+A fallback model is tried only when the previous model failed **before**
+emitting text or a tool call, so a streamed answer is never silently switched
+mid-response. Each stage can name a different provider preset
+(`nvidia`, `openai`, `openrouter`, `ollama`, `custom`), and each provider reads
+its own key variable.
+
+> NVIDIA, NIM, and related marks are trademarks of NVIDIA Corporation.
+> NimCode is not affiliated with, endorsed by, or sponsored by NVIDIA.
+> Documentation: [docs/provider-setup.md](docs/provider-setup.md).
+
+---
+
+## Why NimCode?
+
+| A typical manual AI workflow | With NimCode |
+|---|---|
+| Switch between AI models by hand | Per-stage provider and model routing |
+| Re-explain the project architecture each time | Persistent index, dependency graph, and project memory |
+| Inspect generated changes yourself | Independent review with severity-ranked, grounded findings |
+| Run tests in a separate step | Integrated test execution and failure parsing |
+| Investigate failed changes manually | Responsibility attribution and bounded repair |
+| Lose context between sessions | SQLite sessions with resume, search, and export |
+| Hope a bad edit can be undone | Task checkpoints, attributed restore, conflict preservation |
+| Trust the model's summary | Every tool result is structured; failures are reported as failures |
+
+The comparison describes workflow differences, not claims about any specific
+competing product.
+
+---
+
+## How NimCode works
+
+```mermaid
+flowchart TD
+    Dev[Developer] --> UI[NimCode TUI / CLI]
+    UI --> Orch[Agent orchestration engine]
+    Orch --> Model[Model / provider selection]
+    Model --> NIM[NVIDIA NIM or another OpenAI-compatible provider]
+    NIM --> Tools[Tool execution with permission controls]
+    Tools --> Changes[Code changes]
+    Changes --> Review[Independent review]
+    Review --> Verify[Automated verification]
+    Verify -->|failures| Repair[Bounded repair]
+    Repair --> Verify
+    Verify -->|pass| Done[Completion]
+    Done --> Persist[Recovery + session persistence]
+
+    subgraph Intelligence
+        Index[Project index] --> Graph[Dependency graph]
+        Index --> Ctx[Context packing]
+        Mem[Project memory]
+    end
+    Orch -.-> Intelligence
+    Tools -.-> Boundary[Security + approval boundary]
+```
+
+<p align="center">
+  <img src="assets/architecture.svg" alt="NimCode package architecture" width="100%">
+</p>
+
+<p align="center">
+  <img src="assets/orchestration.svg" alt="Sequential specialist orchestration: architect, developer, reviewer, testing, security" width="100%">
+</p>
+
+Deeper design notes live in [docs/architecture.md](docs/architecture.md) and
+[README_ARCHITECTURE.md](README_ARCHITECTURE.md).
+
+---
+
+## Terminal showcase
+
+All commands below exist in the CLI. Commands that need a model or key say so.
+
+| Command | What it does | Needs |
+|---|---|---|
+| `nimcode` | Launch the TUI | API key for chat |
+| `nimcode version` | Print version, commit, build date | — |
+| `nimcode --help` | List commands and flags | — |
+| `nimcode run "..."` | One headless agent task | API key |
+| `nimcode team "..."` | Architect → developer → reviewer → testing → security | API key |
+| `nimcode compare --models a,b "..."` | Same prompt across models, read-only | API key |
+| `nimcode deps [file]` | Dependency graph, impact, related tests | Workspace |
+| `nimcode verify [--fix]` | Execute tests, optionally repair | Test runner |
+| `nimcode benchmark [--model]` | Deterministic or real-model benchmark | `--model` needs key |
+| `nimcode memory list` | Project memory operations | — |
+| `nimcode review` | Review uncommitted changes | Git repo |
+| `nimcode sessions list` | Persisted sessions | — |
+| `nimcode config` · `nimcode doctor` | Resolved config · environment checks | — |
+
+Real output from a local run of this checkout (the benchmark numbers are local
+measurements, not universal performance guarantees):
+
+```console
+$ nimcode version
+NimCode 3.1.0-dev
+
+$ nimcode benchmark --no-save
+Benchmark suite: deterministic
+  ✓ review-labeled-fixture     3/3 expected rules, 0 unexpected
+  ✓ recovery-roundtrip         recovered 2, conflicts 0
+  ✓ index-incremental          40 files, 40 reused on rebuild
+  ✓ workspace-containment      4/4 escapes rejected
+  ✓ permission-destructive-denied
+  ✓ context-budget             297 tokens
+  completion 100% · test pass 100% · review precision 1.00 · recovery 100%
+
+$ nimcode deps internal/agent/agent.go
+file: internal/agent/agent.go  [go, 584 lines]
+  symbols: Agent, AppendHistory, Compact, Event, EventKind, GetMode, History, …
+  depends on:
+    → internal/conv/message.go
+    → internal/metrics/metrics.go
+```
+
+**Screenshots:** no genuine TUI screenshots are committed yet. To add real
+ones, run `nimcode` in a truecolor terminal, capture the window (or use
+`asciinema rec`), and save the image under `assets/`. Animated or fabricated
+terminal art is deliberately not used.
+
+---
+
+## Model comparison and benchmarking
+
+- **Compare** (`/compare`, `nimcode compare`) asks one prompt of several
+  configured models with tools disabled, in isolated history, and reports each
+  answer with latency, time to first token, token usage, and failures. The main
+  conversation and settings are restored afterwards.
+- **Benchmark laboratory** (`/benchmark`, `nimcode benchmark`) runs repeatable
+  tasks. The deterministic suite measures completion, test pass rate, review
+  precision, false-positive rate, recovery success, duration, and context
+  budgeting without a model. The model suite calls real configured models and
+  records only genuine results; a failed call is recorded as a failure with its
+  error, never as a success.
+- **Provider failure diagnostics** turn HTTP 400/401/403/404/408/413/429/5xx and
+  context-length responses into actionable messages without exposing
+  credentials.
+
+Results are persisted as JSON under the NimCode data directory and can be
+inspected with `/benchmark history`. Local numbers describe this machine and
+fixture; they are not claims about model quality in general.
+
+---
+
+## Security
+
+- **Workspace containment** — canonical path resolution (`Abs` + longest
+  existing prefix `EvalSymlinks`), `filepath.Rel` containment, and rejection of
+  traversal, absolute escapes, symlink escapes, prefix siblings, cross-device
+  mounts, and known credential locations.
+- **Centralized permissions** — reads trusted by default; writes, shell, and
+  Git writes ask; destructive commands and checkpoint restores always require
+  explicit approval, even with auto-approval.
+- **Tool argument validation** — one strict JSON object per call; unknown
+  fields, missing required fields, and wrong types are rejected before any
+  side effect.
+- **Credential redaction** — API keys come from the environment only and are
+  redacted from logs, sessions, and errors by value and by shape.
+- **Optional session encryption** — AES-GCM for message content with an
+  explicit key (file or environment). The key-location limitation is documented.
+- **Recovery conflict preservation** — only tool-attributed files are restored,
+  and only if untouched since the task.
+- **Docker isolation where configured** — workspace-only mount, dropped
+  capabilities, no-new-privileges, resource limits, read-only root, and no
+  network by default. Host shell execution is **not** a sandbox.
+
+Read the full [security audit](docs/security-audit-3.0.md) and the
+[security policy](SECURITY.md). Residual risks (TOCTOU window, key stored beside
+the database, auto-approval of non-destructive actions, unverified Docker/NVIDIA
+infrastructure in some environments) are documented rather than hidden.
+
+---
+
+## Installation & quick start
+
+NimCode ships as a single static Go binary. Prebuilt release archives do not
+require Go.
+
+| Platform | Architecture | Release artifact |
+|---|---|---|
+| Linux | amd64, arm64 | `nimcode_<version>_linux_<arch>.tar.gz` |
+| macOS | amd64, arm64 | `nimcode_<version>_darwin_<arch>.tar.gz` |
+| Windows | amd64, arm64 | `nimcode_<version>_windows_<arch>.zip` |
+
+Release archives contain the executable, `README_SHORT.md`, `CHANGELOG.md`,
+`LICENSE`, and `docs/first-install.md`, with a `checksums.txt` published
+alongside.
+
+**From source (works today):**
 
 ```sh
 git clone https://github.com/krizzh7/NimCode
@@ -110,288 +327,85 @@ go build -trimpath -o nimcode ./cmd/nimcode
 install -m 0755 nimcode ~/.local/bin/nimcode
 ```
 
-`go install` is not usable yet: the module path is `github.com/nimcode/nimcode`
-while the repository is `github.com/krizzh7/NimCode`, so the proxy cannot
-resolve it. See [docs/releasing.md](docs/releasing.md#module-path) for the two
-options; use the source build or a release archive meanwhile.
-
-Uninstall with `scripts/uninstall.sh`; it removes only the binary and keeps
-configuration, sessions, and memories.
-
-The SQLite driver is pure Go (`modernc.org/sqlite`), so the binary is static
-apart from libc-free Go runtime requirements.
-
-## Quick start
+**Release installer (Linux/macOS)** becomes usable once a release is published:
 
 ```sh
-export NVIDIA_API_KEY=nvapi-...      # never put keys in config files
-nimcode init                         # optional starter config
-nimcode                              # launch the TUI
-nimcode run "add a --verbose flag and update the tests"
+curl -fsSL https://raw.githubusercontent.com/krizzh7/NimCode/master/scripts/install.sh | sh
 ```
 
-## Configuration
+It verifies the SHA-256 checksum and never executes the download. NimCode checks for a newer published release at most
+once per day (cached) and shows a notice in the TUI; set
+`NIMCODE_NO_UPDATE_CHECK=1` to disable it. An installed copy never updates
+itself. There is no
+public release yet, so this URL is not yet a working install path.
 
-Default location: `~/.config/nimcode/config.yaml`. Precedence is
-**defaults → YAML file → `NIMCODE_*` environment variables → CLI flags**.
-Secrets are read only from the environment variable named by `api_key_env`;
-a config file containing `api_key`, `token`, `password`, or `secret` is rejected.
+**Windows:** download the `.zip` from a release, extract `nimcode.exe`, and add
+the folder to `PATH`:
 
-```yaml
-provider: nvidia
-model: nvidia/nemotron-3.5-lightning-30b-a3b
-base_url: https://integrate.api.nvidia.com/v1
-api_key_env: NVIDIA_API_KEY
-workspace: ""
-theme: mocha              # mocha | tokyo | mono
-sidebar: true
-auto_approve: false
-shell_timeout: 30s
-request_timeout: 5m
-max_steps: 20
-context_budget: 12000
-history_budget: 24000   # auto-compaction threshold (0 disables)
-log_level: info
-reviewer_model: ""       # optional separate model for /review
-reviewer_provider: ""    # optional separate provider preset for /review
-exclude: [.git, node_modules, vendor, dist, .nimcode]
-models:
-  - nvidia/nemotron-3.5-lightning-30b-a3b
-docker:
-  enabled: false
-  image: debian:bookworm-slim
-  network: false
-  memory: 512m
-  cpus: "1"
-  shell: bash
-permissions:
-  trust_reads: true
-  allow_destructive: false
-session:
-  data_dir: ""
-  encrypt: false         # AES-GCM for message content (key beside the DB)
-  key_file: ""           # defaults to <data_dir>/session.key
-team:
-  models:
-    reviewer:            # architect | developer | reviewer | testing | security
-      provider: ""       # provider preset; empty = session provider
-      model: ""          # empty = session model
-      fallback_models: []
-      max_steps: 6
-      token_budget: 0    # 0 = unbounded
-      structured: false  # request JSON output when supported
+```powershell
+[Environment]::SetEnvironmentVariable("Path", $env:Path + ";C:\Tools\nimcode", "User")
 ```
 
-`nimcode config` prints the resolved configuration without secrets.
-
-### Providers
-
-| Provider   | Base URL                              | Key variable        |
-|------------|---------------------------------------|---------------------|
-| `nvidia`   | `https://integrate.api.nvidia.com/v1`  | `NVIDIA_API_KEY`    |
-| `openai`   | `https://api.openai.com/v1`            | `OPENAI_API_KEY`    |
-| `openrouter` | `https://openrouter.ai/api/v1`       | `OPENROUTER_API_KEY`|
-| `ollama`   | `http://127.0.0.1:11434/v1`            | (none)              |
-| `custom`   | set `--base-url`                      | `--api-key-env`     |
+**PATH, key, and first launch:**
 
 ```sh
-nimcode --provider openai --model gpt-4o-mini
-nimcode --provider ollama --model llama3.1
-nimcode --provider custom --base-url http://localhost:8000/v1 \
-        --api-key-env MY_KEY --model my-model
+export PATH="$HOME/.local/bin:$PATH"
+export NVIDIA_API_KEY="your-api-key"
+cd ~/my-project && nimcode
 ```
 
-NIMCode detects endpoints that reject `tools` or `stream_options` and retries
-without them, so partially compatible servers still work (tool calling is
-simply unavailable there).
+`go install` is not usable yet: the module path (`github.com/nimcode/nimcode`)
+does not match this repository. See [docs/releasing.md](docs/releasing.md).
 
-## Using the TUI
+Uninstall with `scripts/uninstall.sh`; configuration, sessions, and memories
+are preserved. Full walkthrough: [docs/first-install.md](docs/first-install.md).
 
-| Key | Action |
-|-----|--------|
-| `enter` | send |
-| `ctrl+j` / `alt+enter` | newline (`shift+enter` where the terminal reports it) |
-| `ctrl+p` | command palette (fuzzy search) |
-| `ctrl+b` | toggle sidebar |
-| `ctrl+o` | expand/collapse tool cards |
-| `tab` | complete a slash command, or switch focus between composer and conversation |
-| `pgup` / `pgdn` | scroll conversation |
-| `j` / `k` | scroll while the conversation is focused |
-| `ctrl+c` | cancel the running agent, or quit |
-| `ctrl+d` | quit when the composer is empty |
-
-## Commands
-
-Slash commands in the TUI, also usable from the command palette:
-
-```
-/help /model /provider /theme /agent /plan /ask /review
-/context /map /deps /diff /git /commit /checkpoint /recover /team
-/verify /memory /benchmark /compare
-/resume /export /stats /permissions /clear /compact /quit
-```
-
-CLI:
-
-```
-nimcode                launch the TUI
-nimcode run [prompt]   one headless agent task (stdin if no prompt)
-nimcode team [task]    run the specialist pipeline headlessly
-nimcode review         review uncommitted changes (--no-model for rules only)
-nimcode verify         run tests (--fix for bounded repair)
-nimcode benchmark      run the deterministic suite (--model for a real model)
-nimcode compare        compare models on one prompt (--models a,b)
-nimcode deps [file]    dependency graph, impact, related tests
-nimcode memory         list|add|search|confirm|reject|correct|delete|context
-nimcode version
-nimcode init           write a starter config
-nimcode config         print resolved config
-nimcode doctor         environment checks
-nimcode sessions list|show <id>|search <q>|delete <id>
-```
-
-## Security model
-
-- **Workspace containment.** Every file tool resolves paths canonically
-  (`filepath.Abs` + `filepath.EvalSymlinks` of the longest existing prefix) and
-  compares with `filepath.Rel`, never a string prefix. Traversal, absolute
-  escapes, symlink escapes, prefix siblings, cross-device mounts (unless
-  allowed), and known credential locations (`~/.ssh`, `~/.aws`, …) are rejected.
-- **Validation.** Tool arguments are parsed strictly and checked against the
-  declared schema (required, unknown fields, types, enums) before execution.
-  Model output never bypasses this.
-- **Permissions.** The engine is independent of the TUI. Reads are trusted by
-  default; writes, shell commands, and Git writes ask. Auto-approval can cover
-  non-destructive work only. Destructive commands (for example `rm -rf`,
-  `git reset --hard`, `mkfs`) and checkpoint restores always require explicit
-  human approval.
-- **Shell execution.** Host commands are ordinary subprocesses and are **not
-  sandboxed**; they run in the workspace with a 30s default timeout, bounded
-  output, and process-group cancellation. Docker mode is the isolated option.
-- **Credentials.** API keys live in memory and are never written to config,
-  sessions, logs, or errors; log output is redacted by shape and by value.
-
-See [docs/security.md](docs/security.md) for the full threat model and
-[docs/architecture.md](docs/architecture.md) for the design.
-
-### Docker isolation
-
-```sh
-nimcode --docker        # requires Docker and the configured image
-```
-
-The container mounts only the workspace, runs unprivileged with all Linux
-capabilities dropped, `no-new-privileges`, a read-only root filesystem, a
-tmpfs `/tmp`, memory/CPU/PID limits, and no network unless `docker.network: true`.
-The Docker socket is never mounted. Docker is unavailable in some environments;
-NimCode reports that clearly instead of pretending to isolate.
-
-## Sessions
-
-Stored in `~/.local/share/nimcode/nimcode.db` (override with
-`session.data_dir` or `NIMCODE_DATA_DIR`). Every turn is saved automatically.
-`/resume` lists and restores sessions; `/export md|json` writes to
-`~/.local/share/nimcode/exports/`. Content is credential-redacted before it is
-persisted.
-
-## Development
-
-```sh
-go mod tidy
-go vet ./...
-go test ./...
-go test -race ./...
-go build -trimpath -o nimcode ./cmd/nimcode
-```
-
-Project layout:
-
-```
-cmd/nimcode        entry point
-internal/
-  agent            model/tool loop, modes
-  app              runtime wiring
-  bench            deterministic and model benchmark suites
-  cli              Cobra commands
-  commands         slash-command parser and catalog
-  config           YAML/env/flags, validation
-  context          workspace indexer, dependency graph, context packer
-  conv             conversation message types
-  diff             unified diffs
-  gitx             Git operations
-  logx             structured, redacting logs
-  memory           persistent project knowledge
-  metrics          session measurements
-  orchestra        sequential specialist pipeline
-  permissions      centralized approval policy
-  provider         provider interface
-  provider/openai  OpenAI-compatible client and SSE parser
-  recovery         task checkpoints and attributed restore
-  redact           credential redaction
-  review           deterministic and validated model review
-  sandbox          host/Docker shell execution
-  sessions         SQLite persistence
-  tools            tool schemas, validation, execution
-  tui              Bubble Tea interface
-  verify           test execution, failure parsing, bounded repair
-  version          release identifier
-  workspace        filesystem containment
-```
-
-## Known limitations
-
-- Host shell execution is not a security sandbox; use `--docker` for isolation.
-- Docker isolation was argument-verified but not executed in the build
-  environment (no container runtime). Authenticated NVIDIA generation was not
-  verified either (no API key); the endpoint and error paths were.
-- Git checkpoints cover tracked changes only (the same limitation as
-  `git stash create`); task recovery covers tool-attributed files and reports
-  unattributed changes instead of restoring them.
-- Context sizing uses an approximate token estimate (bytes/4), not a
-  provider-specific tokenizer.
-- Tool calling requires a provider that supports it; NimCode degrades to plain
-  chat when an endpoint rejects tools.
-- `shift+enter` depends on terminal support; `ctrl+j` always inserts a newline.
-- One workspace per process; there is no multi-root indexing.
-- Session encryption is opt-in and keeps the key beside the database by
-  default; it protects database copies and backups, not a compromised data dir.
-- The model benchmark suite and per-stage alternative providers require their
-  API keys; without credentials only the deterministic suite runs.
-
-See [docs/audit-2.0.md](docs/audit-2.0.md) for the 2.0 audit and what is
-verified versus unverified.
-
-## Troubleshooting
-
-- **"API key is not set"** — export the variable shown by `nimcode config`
-  (`NVIDIA_API_KEY` by default). Keys in the config file are rejected.
-- **"provider returned HTTP 400 …"** — the error includes an actionable hint;
-  check the model name and parameters, and for context-length errors run
-  `/compact` or lower `context_budget`. 401 means a missing/invalid key, 429 is
-  rate limiting, 5xx is a provider outage.
-- **TUI looks garbled** — use a UTF-8 terminal with 256-color or truecolor
-  support, or `/theme mono`.
-- **Commands time out** — raise `shell_timeout` or use a faster command;
-  timeouts kill the whole process group.
-- **`docker: command not found`** — install Docker or drop `--docker`.
-- **Session database locked** — only one NimCode process should write to a data
-  dir; SQLite busy timeouts handle short contention.
-
-## License
-
-Apache License 2.0. See [LICENSE](LICENSE) and
-[docs/licensing.md](docs/licensing.md) for the rationale and a comparison with
-MIT and GPL-3.0.
+---
 
 ## Documentation
 
-- [README_SHORT.md](README_SHORT.md) — one-screen overview
-- [README_DEVELOPER.md](README_DEVELOPER.md) — build, test, and contribute
-- [README_ARCHITECTURE.md](README_ARCHITECTURE.md) — architecture entry point
-- [README_SECURITY.md](README_SECURITY.md) — security summary
-- [docs/architecture.md](docs/architecture.md) · [docs/security.md](docs/security.md)
-- [docs/first-install.md](docs/first-install.md) · [docs/provider-setup.md](docs/provider-setup.md)
-- [docs/sharing-nimcode.md](docs/sharing-nimcode.md) · [docs/releasing.md](docs/releasing.md) · [docs/licensing.md](docs/licensing.md)
-- [docs/integration-testing.md](docs/integration-testing.md)
-- [docs/release-readiness-3.1.md](docs/release-readiness-3.1.md)
-- [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) · [SUPPORT.md](SUPPORT.md) · [CHANGELOG.md](CHANGELOG.md)
+| Topic | Document |
+|---|---|
+| Getting started | [docs/first-install.md](docs/first-install.md) |
+| Configuration reference | [docs/configuration.md](docs/configuration.md) |
+| Troubleshooting | [docs/troubleshooting.md](docs/troubleshooting.md) |
+| NVIDIA NIM & providers | [docs/provider-setup.md](docs/provider-setup.md) |
+| Architecture | [docs/architecture.md](docs/architecture.md) · [README_ARCHITECTURE.md](README_ARCHITECTURE.md) |
+| Developer guide | [README_DEVELOPER.md](README_DEVELOPER.md) |
+| Security | [SECURITY.md](SECURITY.md) · [docs/security-audit-3.0.md](docs/security-audit-3.0.md) · [README_SECURITY.md](README_SECURITY.md) |
+| Integration testing | [docs/integration-testing.md](docs/integration-testing.md) |
+| Contributing | [CONTRIBUTING.md](CONTRIBUTING.md) |
+| Release process | [docs/releasing.md](docs/releasing.md) |
+| Roadmap | [docs/roadmap.md](docs/roadmap.md) |
+| Changelog | [CHANGELOG.md](CHANGELOG.md) |
+| Sharing & licensing | [docs/sharing-nimcode.md](docs/sharing-nimcode.md) · [docs/licensing.md](docs/licensing.md) |
+| Support | [SUPPORT.md](SUPPORT.md) |
+| Context & continuity | [docs/context-continuity.md](docs/context-continuity.md) · [docs/session-memory.md](docs/session-memory.md) |
+| Compaction | [docs/context-compaction.md](docs/context-compaction.md) |
+| Session management | [docs/session-management.md](docs/session-management.md) |
+| Session integration | [docs/session-integration.md](docs/session-integration.md) · [docs/shared-workspace.md](docs/shared-workspace.md) |
+| Multi-agent workflows | [docs/multi-agent-workflows.md](docs/multi-agent-workflows.md) |
+| Integration report | [docs/session-integration-implementation-report.md](docs/session-integration-implementation-report.md) |
+
+---
+
+## Community
+
+<p align="center">
+  <a href="https://github.com/krizzh7/NimCode">GitHub</a> ·
+  <a href="https://github.com/krizzh7/NimCode/issues">Issues</a> ·
+  <a href="SECURITY.md">Security reports</a> ·
+  <a href="docs/roadmap.md">Roadmap</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a> ·
+  <a href="LICENSE">Apache-2.0</a>
+</p>
+
+<p align="center">
+  Discussions are available through the repository when enabled.
+  Vulnerabilities are reported privately, never in a public issue.
+</p>
+
+<p align="center">
+  <sub>Built with Go, Bubble Tea, Lip Gloss, Bubbles, Glamour, and SQLite.<br>
+  NimCode is an independent project. NVIDIA NIM is a supported provider, not an endorsement.</sub>
+</p>

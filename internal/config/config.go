@@ -90,6 +90,27 @@ type TeamConfig struct {
 	Models map[string]StageConfig `mapstructure:"models"`
 }
 
+// MCPServerConfig describes one Model Context Protocol server.
+type MCPServerConfig struct {
+	// Command runs a stdio server. URL connects to a remote HTTP server.
+	// Exactly one is required.
+	Command  string            `mapstructure:"command"`
+	Args     []string          `mapstructure:"args"`
+	Env      map[string]string `mapstructure:"env"`
+	URL      string            `mapstructure:"url"`
+	TokenEnv string            `mapstructure:"token_env"`
+}
+
+// MCPConfig holds MCP servers keyed by name.
+type MCPConfig struct {
+	Servers map[string]MCPServerConfig `mapstructure:"servers"`
+}
+
+// PluginsConfig controls executable workspace plugins.
+type PluginsConfig struct {
+	Enabled bool `mapstructure:"enabled"`
+}
+
 // WorkspaceOptions tunes filesystem boundary checks.
 type WorkspaceOptions struct {
 	AllowCrossDevice bool `mapstructure:"allow_cross_device"`
@@ -116,6 +137,8 @@ type Config struct {
 	ReviewerModel    string           `mapstructure:"reviewer_model"`
 	ReviewerProvider string           `mapstructure:"reviewer_provider"`
 	Team             TeamConfig       `mapstructure:"team"`
+	MCP              MCPConfig        `mapstructure:"mcp"`
+	Plugins          PluginsConfig    `mapstructure:"plugins"`
 	Docker           DockerConfig     `mapstructure:"docker"`
 	Permissions      PermissionConfig `mapstructure:"permissions"`
 	Session          SessionConfig    `mapstructure:"session"`
@@ -189,7 +212,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("base_url", "")
 	v.SetDefault("api_key_env", "")
 	v.SetDefault("workspace", "")
-	v.SetDefault("theme", "mocha")
+	v.SetDefault("theme", "obsidian")
 	v.SetDefault("sidebar", true)
 	v.SetDefault("auto_approve", false)
 	v.SetDefault("shell_timeout", "30s")
@@ -200,6 +223,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("exclude", []string{".git", "node_modules", "vendor", "dist", ".nimcode"})
 	v.SetDefault("log_level", "info")
 	v.SetDefault("reviewer_model", "")
+	v.SetDefault("plugins.enabled", false)
 	v.SetDefault("docker.enabled", false)
 	v.SetDefault("docker.image", "debian:bookworm-slim")
 	v.SetDefault("docker.network", false)
@@ -387,7 +411,9 @@ func (c *Config) normalize() {
 
 func normalizeTheme(theme string) string {
 	switch strings.ToLower(strings.TrimSpace(theme)) {
-	case "", "mocha", "catppuccin", "catppuccin-mocha":
+	case "", "obsidian", "violet":
+		return "obsidian"
+	case "mocha", "catppuccin", "catppuccin-mocha":
 		return "mocha"
 	case "tokyo", "tokyo-night", "tokyonight":
 		return "tokyo"
@@ -419,9 +445,9 @@ func (c *Config) Validate() error {
 		problems = append(problems, err.Error())
 	}
 	switch c.Theme {
-	case "mocha", "tokyo", "mono":
+	case "obsidian", "mocha", "tokyo", "mono":
 	default:
-		problems = append(problems, fmt.Sprintf("theme %q is not mocha, tokyo, or mono", c.Theme))
+		problems = append(problems, fmt.Sprintf("theme %q is not obsidian, mocha, tokyo, or mono", c.Theme))
 	}
 	if c.MaxSteps < 1 || c.MaxSteps > 100 {
 		problems = append(problems, "max_steps must be between 1 and 100")
@@ -467,6 +493,11 @@ func (c *Config) Validate() error {
 	if c.ReviewerProvider != "" {
 		if _, ok := Presets[c.ReviewerProvider]; !ok {
 			problems = append(problems, fmt.Sprintf("reviewer_provider %q is not a known provider preset", c.ReviewerProvider))
+		}
+	}
+	for name, srv := range c.MCP.Servers {
+		if strings.TrimSpace(srv.Command) == "" && strings.TrimSpace(srv.URL) == "" {
+			problems = append(problems, fmt.Sprintf("mcp.servers.%s requires command or url", name))
 		}
 	}
 	for role, sc := range c.Team.Models {
@@ -659,7 +690,7 @@ model: nvidia/nemotron-3.5-lightning-30b-a3b
 base_url: https://integrate.api.nvidia.com/v1
 api_key_env: NVIDIA_API_KEY
 workspace: ""
-theme: mocha
+theme: obsidian
 sidebar: true
 auto_approve: false
 shell_timeout: 30s

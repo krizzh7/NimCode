@@ -19,6 +19,7 @@ import (
 	"github.com/nimcode/nimcode/internal/review"
 	"github.com/nimcode/nimcode/internal/sessions"
 	"github.com/nimcode/nimcode/internal/tools"
+	"github.com/nimcode/nimcode/internal/update"
 	"github.com/nimcode/nimcode/internal/verify"
 	"github.com/nimcode/nimcode/internal/workspace"
 )
@@ -255,6 +256,9 @@ func TestApprovalDeny(t *testing.T) {
 		t.Fatal("no request")
 	}
 	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEsc})
+	if m.approval != nil {
+		t.Fatal("approval overlay was not dismissed")
+	}
 	select {
 	case c := <-got:
 		if c != permissions.ChoiceDeny {
@@ -481,6 +485,28 @@ func TestReviewPanel(t *testing.T) {
 	}
 }
 
+func TestShiftTabCyclesModes(t *testing.T) {
+	m, _ := testModel(t)
+	want := []agent.Mode{agent.ModePlan, agent.ModeAsk, agent.ModeReview, agent.ModeAgent}
+	for _, w := range want {
+		m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyShiftTab})
+		if got := m.app.Agent.GetMode(); got != w {
+			t.Fatalf("mode: got %s want %s", got, w)
+		}
+	}
+}
+
+func TestDashboardAnimates(t *testing.T) {
+	m, _ := testModel(t)
+	m.pulse = 0
+	first := m.View()
+	m.pulse = 1
+	second := m.View()
+	if first == second {
+		t.Fatal("dashboard does not change between animation frames")
+	}
+}
+
 func TestContextGauge(t *testing.T) {
 	m, _ := testModel(t)
 	m.app.Metrics.SetBudget(1000)
@@ -558,5 +584,120 @@ func TestComparePanel(t *testing.T) {
 	}
 	if m.comparing || m.state != "idle" {
 		t.Fatalf("state: comparing=%v state=%s", m.comparing, m.state)
+	}
+}
+
+func TestDashboardMouseHotspots(t *testing.T) {
+	m, _ := testModel(t)
+	_ = m.View()
+	if len(m.hotspots) < 9 {
+		t.Fatalf("expected nav and card hotspots, got %d", len(m.hotspots))
+	}
+	home := findHotspot(t, m, "nav-home")
+	m, _ = step(t, m, tea.MouseMsg{X: home.x0, Y: home.y0, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	if m.statusMsg != "home" {
+		t.Fatalf("home nav did not activate: %q", m.statusMsg)
+	}
+	_ = m.View()
+	card := findHotspot(t, m, "card-/help")
+	m, _ = step(t, m, tea.MouseMsg{X: card.x0, Y: card.y0, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	found := false
+	for _, it := range m.items {
+		if it.kind == "notice" && strings.Contains(it.text, "Commands") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("clicking the /help card did not execute /help")
+	}
+}
+
+func findHotspot(t *testing.T, m *Model, id string) hotspot {
+	t.Helper()
+	for _, h := range m.hotspots {
+		if h.id == id {
+			return h
+		}
+	}
+	t.Fatalf("hotspot %q not found", id)
+	return hotspot{}
+}
+
+func TestSettingsAndAboutPanels(t *testing.T) {
+	m, _ := testModel(t)
+	_ = m.View()
+	st := findHotspot(t, m, "nav-settings")
+	m, _ = step(t, m, tea.MouseMsg{X: st.x0, Y: st.y0, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	if m.panel != "settings" {
+		t.Fatalf("settings panel not opened: %q", m.panel)
+	}
+	if !strings.Contains(m.View(), "Settings") {
+		t.Fatal("settings panel not rendered")
+	}
+	auto := m.app.Perm.Auto()
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("a")})
+	if m.app.Perm.Auto() == auto {
+		t.Fatal("auto-approve toggle did not work")
+	}
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEsc})
+	if m.panel != "" {
+		t.Fatal("panel did not close")
+	}
+	_ = m.View()
+	ab := findHotspot(t, m, "nav-about")
+	m, _ = step(t, m, tea.MouseMsg{X: ab.x0, Y: ab.y0, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	if m.panel != "about" || !strings.Contains(m.View(), "Apache-2.0") {
+		t.Fatalf("about panel: %q", m.panel)
+	}
+}
+
+func TestHoverElevation(t *testing.T) {
+	m, _ := testModel(t)
+	_ = m.View()
+	card := findHotspot(t, m, "card-/tools")
+	m, _ = step(t, m, tea.MouseMsg{X: card.x0, Y: card.y0, Action: tea.MouseActionMotion})
+	if m.hoverID != "card-/tools" {
+		t.Fatalf("hover not tracked: %q", m.hoverID)
+	}
+}
+
+func TestUpdateNotice(t *testing.T) {
+	m, _ := testModel(t)
+	m, _ = step(t, m, updateMsg{info: update.Info{Current: "3.2.0-dev", Latest: "9.9.9", URL: "https://example.com/rel", Newer: true}})
+	last := m.items[len(m.items)-1]
+	if last.kind != "notice" || !strings.Contains(last.text, "Update available") || !strings.Contains(last.text, "9.9.9") {
+		t.Fatalf("update notice: %+v", last)
+	}
+	before := len(m.items)
+	m, _ = step(t, m, updateMsg{info: update.Info{Current: "3.2.0-dev", Latest: "3.1.0"}})
+	if len(m.items) != before {
+		t.Fatal("notice shown when no update is available")
+	}
+}
+
+func TestIntegrationAndContinuityViews(t *testing.T) {
+	m, _ := testModel(t)
+	m.openContinuityView()
+	if m.view != "continuity" {
+		t.Fatalf("view: %q", m.view)
+	}
+	if !strings.Contains(m.View(), "Context & Continuity") {
+		t.Fatal("continuity view did not render")
+	}
+	m.handleViewKey("esc")
+	if m.view != "" {
+		t.Fatal("esc did not close the view")
+	}
+	m.openIntegrationView()
+	if m.view != "integration" || !strings.Contains(m.View(), "Integration") {
+		t.Fatalf("integration view: %q", m.view)
+	}
+	m.handleViewKey("j")
+	if m.viewOffset < 0 {
+		t.Fatal("negative offset")
+	}
+	m.handleViewKey("q")
+	if m.view != "" {
+		t.Fatal("q did not close the view")
 	}
 }

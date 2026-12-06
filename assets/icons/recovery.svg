@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" role="img" aria-label="recovery icon">
+  <rect width="64" height="64" rx="14" fill="#11161d" stroke="#30363d"/>
+  <g fill="none" stroke="#f9e2af" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M48 32 a16 16 0 1 1 -6 -12"/><path d="M42 12 v10 h-10"/><path d="M28 24 h8 v10 h-8 z"/></g>
+</svg>

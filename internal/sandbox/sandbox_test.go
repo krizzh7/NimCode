@@ -223,3 +223,17 @@ func TestDockerMissingBinaryReported(t *testing.T) {
 		t.Fatalf("error not explained: %q", res.Stderr)
 	}
 }
+
+func TestScrubEnvRemovesSecrets(t *testing.T) {
+	r := runner(t)
+	r.ScrubEnv = []string{"NIMCODE_TEST_SECRET"}
+	t.Setenv("NIMCODE_TEST_SECRET", "super-secret-value")
+	t.Setenv("NIMCODE_TEST_KEEP", "keep-me")
+	res := r.Run(context.Background(), `printf 'secret=%s keep=%s' "${NIMCODE_TEST_SECRET:-absent}" "${NIMCODE_TEST_KEEP:-missing}"`)
+	if strings.Contains(res.Stdout, "super-secret-value") {
+		t.Fatalf("secret leaked to child: %q", res.Stdout)
+	}
+	if !strings.Contains(res.Stdout, "secret=absent") || !strings.Contains(res.Stdout, "keep=keep-me") {
+		t.Fatalf("unexpected env: %q", res.Stdout)
+	}
+}

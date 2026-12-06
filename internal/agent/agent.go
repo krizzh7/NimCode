@@ -90,6 +90,8 @@ type Agent struct {
 	// ProjectMemory is human-confirmed project knowledge appended to the
 	// system prompt.
 	ProjectMemory string
+	// ProjectInstructions is workspace guidance from NIMCODE.md or AGENTS.md.
+	ProjectInstructions string
 	// HistoryBudget is an approximate token budget for conversation history.
 	// Zero disables automatic compaction.
 	HistoryBudget int
@@ -543,6 +545,11 @@ Report findings grouped by severity (critical/high/medium/low) with file:line re
 	if strings.TrimSpace(a.SystemExtra) != "" {
 		b.WriteString("\n")
 		b.WriteString(a.SystemExtra)
+		b.WriteString("\n")
+	}
+	if strings.TrimSpace(a.ProjectInstructions) != "" {
+		b.WriteString("\n")
+		b.WriteString(a.ProjectInstructions)
 		b.WriteString("\n")
 	}
 	if strings.TrimSpace(a.ProjectMemory) != "" {

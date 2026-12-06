@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/nimcode/nimcode/internal/bench"
 	"github.com/nimcode/nimcode/internal/commands"
 	"github.com/nimcode/nimcode/internal/conv"
+	"github.com/nimcode/nimcode/internal/integration"
 	"github.com/nimcode/nimcode/internal/memory"
 	"github.com/nimcode/nimcode/internal/review"
 	"github.com/nimcode/nimcode/internal/sessions"
@@ -170,6 +172,30 @@ func (m *Model) executeSlash(raw string) tea.Cmd {
 		}
 
 	case "context":
+		if len(cmd.Args) > 0 && cmd.Args[0] == "status" {
+			ctx, cancel := m.bg()
+			defer cancel()
+			snap := m.app.Metrics.Snapshot()
+			var b strings.Builder
+			fmt.Fprintf(&b, "context: %d/%d tokens\nsession: %s\n", snap.ContextTokens, snap.ContextBudget, m.app.CurrentSession())
+			if cp, interrupted, err := m.app.RestoreContinuity(ctx); err == nil && cp != nil {
+				fmt.Fprintf(&b, "checkpoint v%d  state=%s  interrupted=%v\nnext: %s\n", cp.Version, cp.TaskState, interrupted, cp.NextAction)
+				if interrupted {
+					b.WriteString("interrupted work detected: review it; destructive operations are never re-run automatically\n")
+				}
+			} else {
+				b.WriteString("no checkpoint recorded yet\n")
+			}
+			if mem, err := m.app.CurrentSessionMemory(ctx); err == nil && mem != nil {
+				fmt.Fprintf(&b, "session memory: %s\n", mem.CurrentTask)
+			}
+			m.notice(strings.TrimRight(b.String(), "\n"))
+			return nil
+		}
+		if len(cmd.Args) > 0 && cmd.Args[0] == "explain" {
+			m.notice(limitLines(m.app.ContextPreview(strings.Join(cmd.Args[1:], " ")), 300))
+			return nil
+		}
 		m.notice(limitLines(m.app.ContextPreview(strings.Join(cmd.Args, " ")), 300))
 
 	case "map":
@@ -317,6 +343,292 @@ func (m *Model) executeSlash(raw string) tea.Cmd {
 		return m.startRun(func(ctx context.Context, em func(agent.Event)) error {
 			return m.app.RunTeam(ctx, task, em)
 		})
+
+	case "projects":
+		ctx, cancel := m.bg()
+		defer cancel()
+		list, err := m.app.Store.List(ctx, 10)
+		if err != nil {
+			m.errored(err.Error())
+			return nil
+		}
+		var b strings.Builder
+		b.WriteString("workspace: " + m.app.WS.Root + "\n")
+		if len(list) == 0 {
+			b.WriteString("no saved projects or sessions yet")
+		}
+		for _, sess := range list {
+			fmt.Fprintf(&b, "  %s  %s  %s\n", sess.ID, sess.UpdatedAt.Local().Format("2006-01-02 15:04"), truncate(sess.Title, 40))
+		}
+		m.notice(strings.TrimRight(b.String(), "\n"))
+
+	case "tools":
+		names := m.app.Exec.Names()
+		var b strings.Builder
+		fmt.Fprintf(&b, "%d tools:\n", len(names))
+		for _, n := range names {
+			fmt.Fprintf(&b, "  %-22s %s\n", n, m.app.Exec.ClassOf(n))
+		}
+		m.notice(strings.TrimRight(b.String(), "\n"))
+
+	case "run":
+		if len(cmd.Args) == 0 {
+			m.notice("usage: /run <shell command>\nExecutes through the permission engine; approval is required unless the policy allows it.")
+			return nil
+		}
+		return m.runShell(strings.Join(cmd.Args, " "))
+
+	case "about":
+		m.notice(version.Info() + "\nworkspace: " + m.app.WS.Root +
+			"\nprovider: " + m.app.Cfg.Provider + "  model: " + m.app.Cfg.Model +
+			"\nlicense: Apache-2.0\nhttps://github.com/krizzh7/NimCode")
+
+	case "skills":
+		if m.app.Skills == nil || m.app.Skills.Count() == 0 {
+			m.notice("no skills found\nAdd Markdown skills under .nimcode/skills/ or the data directory's skills/")
+			return nil
+		}
+		var b strings.Builder
+		fmt.Fprintf(&b, "%d skills:\n", m.app.Skills.Count())
+		for _, sk := range m.app.Skills.List() {
+			fmt.Fprintf(&b, "  %-24s %s\n", sk.Name, truncate(sk.Description, 80))
+		}
+		b.WriteString("\nActivate with /skill <name> for the next request.")
+		m.notice(strings.TrimRight(b.String(), "\n"))
+
+	case "skill":
+		if len(cmd.Args) == 0 {
+			m.errored("usage: /skill <name|off>")
+			return nil
+		}
+		if cmd.Args[0] == "off" {
+			m.app.ClearSkill()
+			m.notice("skill cleared")
+			return nil
+		}
+		if err := m.app.ActivateSkill(cmd.Args[0]); err != nil {
+			m.errored(err.Error())
+		} else {
+			m.notice("skill active for the next message: " + cmd.Args[0])
+		}
+
+	case "init":
+		p, err := m.app.InitProjectFile()
+		if err != nil {
+			m.errored(err.Error())
+		} else {
+			m.notice("created " + p + "\nEdit it to give NimCode project-specific guidance.")
+		}
+
+	case "plugins":
+		sub := "list"
+		if len(cmd.Args) > 0 {
+			sub = cmd.Args[0]
+		}
+		switch sub {
+		case "list":
+			if m.app.Plugins == nil || m.app.Plugins.Count() == 0 {
+				m.notice("no plugins loaded\nEnable with plugins.enabled: true and add executables under .nimcode/plugins/")
+				return nil
+			}
+			var b strings.Builder
+			fmt.Fprintf(&b, "%d plugins (tools are permission-gated):\n", m.app.Plugins.Count())
+			for _, pl := range m.app.Plugins.List() {
+				fmt.Fprintf(&b, "  %-24s %s\n", "plugin_"+pl.Name, pl.Description)
+			}
+			m.notice(strings.TrimRight(b.String(), "\n"))
+		case "add":
+			if len(cmd.Args) < 2 {
+				m.errored("usage: /plugins add <path-to-executable>")
+				return nil
+			}
+			dst, err := m.app.AddPlugin(cmd.Args[1])
+			if err != nil {
+				m.errored(err.Error())
+			} else {
+				note := "installed " + dst
+				if !m.app.Cfg.Plugins.Enabled {
+					note += "\nplugins are disabled; set plugins.enabled: true to load them"
+				}
+				m.notice(note)
+			}
+		case "remove":
+			if len(cmd.Args) < 2 {
+				m.errored("usage: /plugins remove <name>")
+				return nil
+			}
+			if err := m.app.RemovePlugin(cmd.Args[1]); err != nil {
+				m.errored(err.Error())
+			} else {
+				m.notice("removed plugin " + cmd.Args[1])
+			}
+		case "reload":
+			if err := m.app.ReloadPlugins(); err != nil {
+				m.errored(err.Error())
+			} else {
+				m.notice(fmt.Sprintf("reloaded %d plugin(s)", m.app.Plugins.Count()))
+			}
+		default:
+			m.errored("usage: /plugins [list|add <path>|remove <name>|reload]")
+		}
+
+	case "mcp":
+		sub := "list"
+		if len(cmd.Args) > 0 {
+			sub = cmd.Args[0]
+		}
+		switch sub {
+		case "list":
+			names := m.app.MCPServers()
+			if len(names) == 0 {
+				m.notice("no MCP servers running\nAdd one with /mcp add <name> <command> [args...]")
+			} else {
+				m.notice("MCP servers:\n  " + strings.Join(names, "\n  "))
+			}
+		case "add":
+			if len(cmd.Args) < 3 {
+				m.errored("usage: /mcp add <name> <command> [args...]")
+				return nil
+			}
+			ctx, cancel := m.bg()
+			defer cancel()
+			if err := m.app.AddMCPServer(ctx, cmd.Args[1], cmd.Args[2], cmd.Args[3:], nil); err != nil {
+				m.errored(err.Error())
+			} else {
+				m.notice("MCP server " + cmd.Args[1] + " connected and saved")
+			}
+		case "auth":
+			if len(cmd.Args) < 2 {
+				m.errored("usage: /mcp auth <name>")
+				return nil
+			}
+			name := cmd.Args[1]
+			ch := make(chan tea.Msg, 4)
+			m.authCh = ch
+			a := m.app
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+				defer cancel()
+				err := a.AuthorizeMCPServer(ctx, name, func(u string) { ch <- mcpAuthURLMsg(u) })
+				ch <- mcpAuthDoneMsg{name: name, err: err}
+				close(ch)
+			}()
+			return waitAuthMsg(ch)
+
+		case "remove":
+			if len(cmd.Args) < 2 {
+				m.errored("usage: /mcp remove <name>")
+				return nil
+			}
+			if err := m.app.RemoveMCPServer(cmd.Args[1]); err != nil {
+				m.errored(err.Error())
+			} else {
+				m.notice("MCP server " + cmd.Args[1] + " removed")
+			}
+		default:
+			m.errored("usage: /mcp [list|add <name> <command> [args...]|auth <name>|remove <name>]")
+		}
+
+	case "sessions":
+		ctx, cancel := m.bg()
+		defer cancel()
+		list, err := m.app.Sessions(ctx)
+		if err != nil {
+			m.errored(err.Error())
+			return nil
+		}
+		if len(list) == 0 {
+			m.notice("no sessions")
+			return nil
+		}
+		var b strings.Builder
+		for _, sess := range list {
+			mark := " "
+			if m.app.Session != nil && sess.ID == m.app.Session.ID {
+				mark = "*"
+			}
+			fmt.Fprintf(&b, "%s %-12s %-9s %-12s %s/%s  %s\n", mark, sess.Alias, sess.Status, sess.Role, sess.Provider, sess.Model, truncate(sess.Title, 30))
+		}
+		b.WriteString("\n/session switch <alias> · new · rename · close · status")
+		m.notice(strings.TrimRight(b.String(), "\n"))
+
+	case "session":
+		sub := "status"
+		if len(cmd.Args) > 0 {
+			sub = cmd.Args[0]
+		}
+		ctx, cancel := m.bg()
+		defer cancel()
+		switch sub {
+		case "new":
+			sess, err := m.app.NewSession(ctx)
+			if err != nil {
+				m.errored(err.Error())
+				return nil
+			}
+			m.items = nil
+			m.assistantIdx = -1
+			m.renderItems()
+			m.notice("created " + sess.Alias + " (" + sess.ID + ")")
+
+		case "switch":
+			if len(cmd.Args) < 2 {
+				m.errored("usage: /session switch <alias-or-id>")
+				return nil
+			}
+			msgs, err := m.app.SwitchSession(ctx, cmd.Args[1])
+			if err != nil {
+				m.errored(err.Error())
+				return nil
+			}
+			m.loadMessages(msgs)
+			m.notice("switched to " + m.app.Session.Alias)
+
+		case "rename":
+			if len(cmd.Args) < 3 {
+				m.errored("usage: /session rename <alias-or-id> <new-alias>")
+				return nil
+			}
+			if err := m.app.RenameSession(ctx, cmd.Args[1], cmd.Args[2]); err != nil {
+				m.errored(err.Error())
+			} else {
+				m.notice("renamed to " + cmd.Args[2])
+			}
+
+		case "close":
+			if len(cmd.Args) < 2 {
+				m.errored("usage: /session close <alias-or-id>")
+				return nil
+			}
+			if err := m.app.CloseSession(ctx, cmd.Args[1]); err != nil {
+				m.errored(err.Error())
+			} else {
+				m.notice("closed " + cmd.Args[1])
+			}
+
+		case "status":
+			m.notice(m.app.CurrentSession())
+
+		default:
+			m.errored("usage: /session [new|switch <x>|rename <x> <alias>|close <x>|status]")
+		}
+
+	case "integrate":
+		if len(cmd.Args) > 0 && cmd.Args[0] == "schedule" {
+			if m.scheduling {
+				m.errored("a schedule is already running")
+				return nil
+			}
+			max := 2
+			if len(cmd.Args) > 1 {
+				fmt.Sscanf(cmd.Args[1], "%d", &max)
+			}
+			m.scheduling = true
+			m.state = "scheduling"
+			m.activityAdd("schedule: starting")
+			return scheduleCmd(m.app, max)
+		}
+		m.runIntegrate(cmd.Args)
 
 	case "resume":
 		m.runResume(cmd.Args)
@@ -542,6 +854,18 @@ func (m *Model) runRecover() {
 	}
 }
 
+type runResultMsg struct{ outcome tools.Outcome }
+
+// runShell executes one shell command as a background command so approval
+// prompts remain interactive while it runs.
+func (m *Model) runShell(command string) tea.Cmd {
+	exec := m.app.Exec
+	args, _ := json.Marshal(map[string]string{"command": command})
+	return func() tea.Msg {
+		return runResultMsg{outcome: exec.Execute(context.Background(), tools.Call{ID: "dashboard-run", Name: "run_bash", Arguments: string(args)})}
+	}
+}
+
 func (m *Model) runMemory(args []string) tea.Cmd {
 	if m.app.Memory == nil {
 		m.errored("project memory is unavailable")
@@ -622,7 +946,70 @@ func (m *Model) runMemory(args []string) tea.Cmd {
 		} else {
 			m.notice("corrected " + rest[0])
 		}
-	case "context":
+	case "view":
+		m.openContinuityView()
+	case "checkpoint":
+		cp, err := m.app.SaveManualCheckpoint(ctx)
+		if err != nil {
+			m.errored(err.Error())
+		} else {
+			m.notice(fmt.Sprintf("checkpoint v%d saved (%s)", cp.Version, cp.ID))
+		}
+	case "history":
+		list, err := m.app.ContinuityHistory(ctx, 20)
+		if err != nil {
+			m.errored(err.Error())
+			return nil
+		}
+		if len(list) == 0 {
+			m.notice("no checkpoints")
+			return nil
+		}
+		var b strings.Builder
+		for _, cp := range list {
+			fmt.Fprintf(&b, "  v%-3d %-10s %-22s %s\n", cp.Version, cp.TaskState, cp.CreatedAt.Local().Format("2006-01-02 15:04"), truncate(cp.NextAction, 50))
+		}
+		m.notice(strings.TrimRight(b.String(), "\n"))
+	case "restore":
+		cp, interrupted, err := m.app.RestoreContinuity(ctx)
+		if err != nil {
+			m.errored(err.Error())
+			return nil
+		}
+		if cp == nil {
+			m.notice("no checkpoint to restore")
+			return nil
+		}
+		m.notice(fmt.Sprintf("latest checkpoint v%d\nstate: %s\ninterrupted: %v\nnext action: %s\n(review before acting; nothing is re-run automatically)", cp.Version, cp.TaskState, interrupted, cp.NextAction))
+	case "show":
+		cp, _, err := m.app.RestoreContinuity(ctx)
+		if err != nil || cp == nil {
+			m.notice("no checkpoint")
+			return nil
+		}
+		var b strings.Builder
+		fmt.Fprintf(&b, "checkpoint v%d  %s  trust=%s\nobjective: %s\nstate: %s\nnext: %s\n", cp.Version, cp.ID, cp.Trust, cp.Objective, cp.TaskState, cp.NextAction)
+		for _, x := range []struct {
+			name string
+			vals []string
+		}{{"completed", cp.Completed}, {"remaining", cp.Remaining}, {"decisions", cp.Decisions}, {"files", cp.FileChanges}, {"errors", cp.Errors}, {"approvals", cp.OutstandingApprovals}} {
+			if len(x.vals) > 0 {
+				fmt.Fprintf(&b, "%s:\n  %s\n", x.name, strings.Join(x.vals, "\n  "))
+			}
+		}
+		m.notice(strings.TrimRight(b.String(), "\n"))
+	case "status":
+		snap := m.app.Metrics.Snapshot()
+		var b strings.Builder
+		fmt.Fprintf(&b, "session: %s\ncontext: %d/%d tokens\n", m.app.CurrentSession(), snap.ContextTokens, snap.ContextBudget)
+		if cp, interrupted, err := m.app.RestoreContinuity(ctx); err == nil && cp != nil {
+			fmt.Fprintf(&b, "checkpoint v%d  state=%s  interrupted=%v\nnext: %s\n", cp.Version, cp.TaskState, interrupted, cp.NextAction)
+		}
+		if mem, err := m.app.CurrentSessionMemory(ctx); err == nil && mem != nil {
+			fmt.Fprintf(&b, "memory: %s\n", mem.CurrentTask)
+		}
+		m.notice(strings.TrimRight(b.String(), "\n"))
+	case "context", "project":
 		text, err := m.app.Memory.ContextText(ctx, 2000)
 		if err != nil {
 			m.errored(err.Error())
@@ -808,6 +1195,7 @@ Keys
   ctrl+j           newline
   ctrl+p           command palette
   ctrl+b           toggle sidebar
+  shift+tab        cycle agent / plan / ask / review
   ctrl+o           expand/collapse tool cards
   ctrl+g           select the next tool card (diff navigation)
   tab              complete command / toggle focus
@@ -829,4 +1217,281 @@ Permissions
   In Docker mode shell commands run in a disposable container that mounts
   only the workspace; otherwise they run on the host, unsandboxed.`)
 	m.notice(b.String())
+}
+
+type mcpAuthURLMsg string
+
+type mcpAuthDoneMsg struct {
+	name string
+	err  error
+}
+
+func waitAuthMsg(ch chan tea.Msg) tea.Cmd {
+	return func() tea.Msg {
+		msg, ok := <-ch
+		if !ok {
+			return mcpAuthDoneMsg{}
+		}
+		return msg
+	}
+}
+
+// runIntegrate implements multi-session integration commands.
+func (m *Model) runIntegrate(args []string) {
+	ctx, cancel := m.bg()
+	defer cancel()
+	sub := "status"
+	if len(args) > 0 {
+		sub = args[0]
+	}
+	rest := args[1:]
+	switch sub {
+	case "create":
+		if len(rest) < 1 {
+			m.errored("usage: /integrate create <name>")
+			return
+		}
+		g, err := m.app.CreateIntegrationGroup(ctx, rest[0])
+		if err != nil {
+			m.errored(err.Error())
+		} else {
+			m.notice("created integration group " + g.Name + " (" + g.ID + ")")
+		}
+	case "use":
+		if len(rest) < 1 {
+			m.errored("usage: /integrate use <group>")
+			return
+		}
+		g, err := m.app.UseIntegrationGroup(ctx, rest[0])
+		if err != nil {
+			m.errored(err.Error())
+		} else {
+			m.notice("using integration group " + g.Name)
+		}
+	case "view":
+		m.openIntegrationView()
+	case "groups":
+		groups, err := m.app.IntegrationGroups(ctx)
+		if err != nil {
+			m.errored(err.Error())
+			return
+		}
+		if len(groups) == 0 {
+			m.notice("no integration groups")
+			return
+		}
+		var b strings.Builder
+		for _, g := range groups {
+			fmt.Fprintf(&b, "  %-20s %-10s %s\n", g.Name, g.Status, g.ID)
+		}
+		m.notice(strings.TrimRight(b.String(), "\n"))
+	case "join", "invite":
+		if len(rest) < 1 {
+			m.errored("usage: /integrate " + sub + " <session>")
+			return
+		}
+		if err := m.app.JoinIntegrationSession(ctx, rest[0]); err != nil {
+			m.errored(err.Error())
+		} else {
+			m.notice("joined " + rest[0] + " to the integration group")
+		}
+	case "leave":
+		if err := m.app.LeaveIntegrationSession(ctx); err != nil {
+			m.errored(err.Error())
+		} else {
+			m.notice("left the integration group")
+		}
+	case "message":
+		if len(rest) < 2 {
+			m.errored("usage: /integrate message <session> <message>")
+			return
+		}
+		if _, err := m.app.SendIntegrationMessage(ctx, rest[0], "direct", strings.Join(rest[1:], " ")); err != nil {
+			m.errored(err.Error())
+		} else {
+			m.notice("message sent to " + rest[0])
+		}
+	case "broadcast":
+		if len(rest) < 1 {
+			m.errored("usage: /integrate broadcast <message>")
+			return
+		}
+		if _, err := m.app.SendIntegrationMessage(ctx, "", "broadcast", strings.Join(rest, " ")); err != nil {
+			m.errored(err.Error())
+		} else {
+			m.notice("broadcast sent")
+		}
+	case "status":
+		g, err := m.app.CurrentIntegrationGroup(ctx)
+		if err != nil {
+			m.errored(err.Error())
+			return
+		}
+		members, _ := m.app.IntegrationMembers(ctx)
+		var b strings.Builder
+		fmt.Fprintf(&b, "group: %s (%s)  status: %s\n", g.Name, g.ID, g.Status)
+		fmt.Fprintf(&b, "workspace: %s\n", g.Workspace)
+		fmt.Fprintf(&b, "active session: %s\n", m.app.CurrentSession())
+		b.WriteString("members:\n")
+		for _, mem := range members {
+			fmt.Fprintf(&b, "  %-12s %-10s %s\n", mem.Alias, mem.Role, mem.SessionID)
+		}
+		m.notice(strings.TrimRight(b.String(), "\n"))
+	case "tasks":
+		tasks, err := m.app.IntegrationTasks(ctx)
+		if err != nil {
+			m.errored(err.Error())
+			return
+		}
+		if len(tasks) == 0 {
+			m.notice("no tasks")
+			return
+		}
+		var b strings.Builder
+		for _, task := range tasks {
+			fmt.Fprintf(&b, "  %-8s %-10s p%-3d %s\n", task.ID, task.Status, task.Priority, task.Title)
+			if task.Report != "" {
+				b.WriteString("           report: " + truncate(task.Report, 80) + "\n")
+			}
+		}
+		m.notice(strings.TrimRight(b.String(), "\n"))
+	case "task":
+		if len(rest) < 1 {
+			m.errored("usage: /integrate task add <title> | next | done <id> [report]")
+			return
+		}
+		switch rest[0] {
+		case "add":
+			if len(rest) < 2 {
+				m.errored("usage: /integrate task add <title>")
+				return
+			}
+			task, err := m.app.AddIntegrationTask(ctx, strings.Join(rest[1:], " "), "")
+			if err != nil {
+				m.errored(err.Error())
+			} else {
+				m.notice("created task " + task.ID + ": " + task.Title)
+			}
+		case "next":
+			task, err := m.app.NextIntegrationTask(ctx)
+			if err != nil {
+				m.errored(err.Error())
+			} else if task == nil {
+				m.notice("no ready tasks")
+			} else {
+				m.notice(fmt.Sprintf("%s p%d %s\n%s", task.ID, task.Priority, task.Title, task.Description))
+			}
+		case "done":
+			if len(rest) < 2 {
+				m.errored("usage: /integrate task done <id> [report]")
+				return
+			}
+			report := ""
+			if len(rest) > 2 {
+				report = strings.Join(rest[2:], " ")
+			}
+			if err := m.app.SetIntegrationTaskStatus(ctx, rest[1], "Completed", report); err != nil {
+				m.errored(err.Error())
+			} else {
+				m.notice("completed " + rest[1])
+			}
+		default:
+			m.errored("usage: /integrate task add <title> | next | done <id> [report]")
+		}
+	case "pause", "resume":
+		status := "paused"
+		if sub == "resume" {
+			status = "active"
+		}
+		if err := m.app.SetIntegrationGroupStatus(ctx, status); err != nil {
+			m.errored(err.Error())
+		} else {
+			m.notice("integration " + status)
+		}
+	case "disconnect":
+		if err := m.app.SetIntegrationGroupStatus(ctx, "closed"); err != nil {
+			m.errored(err.Error())
+		} else {
+			m.notice("integration group disconnected")
+		}
+	case "history":
+		msgs, err := m.app.IntegrationMessages(ctx, 50)
+		if err != nil {
+			m.errored(err.Error())
+			return
+		}
+		if len(msgs) == 0 {
+			m.notice("no messages")
+			return
+		}
+		var b strings.Builder
+		for _, msg := range msgs {
+			to := msg.To
+			if to == "" {
+				to = "all"
+			}
+			fmt.Fprintf(&b, "  %s → %s [%s] %s\n", msg.From, to, msg.Kind, truncate(msg.Content, 100))
+		}
+		m.notice(strings.TrimRight(b.String(), "\n"))
+	case "reserve":
+		if len(rest) < 1 {
+			m.errored("usage: /integrate reserve <path>")
+			return
+		}
+		r, err := m.app.ReserveIntegrationFile(ctx, rest[0])
+		if err != nil {
+			m.errored(err.Error())
+		} else {
+			m.notice(fmt.Sprintf("reserved %s until %s", r.Path, r.ExpiresAt.Local().Format("15:04:05")))
+		}
+	case "release":
+		if len(rest) < 1 {
+			m.errored("usage: /integrate release <path>")
+			return
+		}
+		if err := m.app.ReleaseIntegrationFile(ctx, rest[0]); err != nil {
+			m.errored(err.Error())
+		} else {
+			m.notice("released " + rest[0])
+		}
+	case "files":
+		res, err := m.app.IntegrationReservations(ctx)
+		if err != nil {
+			m.errored(err.Error())
+			return
+		}
+		acts, _ := m.app.IntegrationActivity(ctx, 20)
+		var b strings.Builder
+		b.WriteString("reservations:\n")
+		if len(res) == 0 {
+			b.WriteString("  none\n")
+		}
+		for _, r := range res {
+			fmt.Fprintf(&b, "  %-32s %-12s expires %s\n", r.Path, r.SessionID, r.ExpiresAt.Local().Format("15:04:05"))
+		}
+		b.WriteString("activity:\n")
+		if len(acts) == 0 {
+			b.WriteString("  none\n")
+		}
+		for _, act := range acts {
+			fmt.Fprintf(&b, "  %s %-12s %-10s %s\n", act.CreatedAt.Local().Format("15:04:05"), act.SessionID, act.Action, act.Path)
+		}
+		m.notice(strings.TrimRight(b.String(), "\n"))
+	default:
+		m.errored("usage: /integrate [create|use|groups|join|invite|leave|message|broadcast|status|tasks|task|history|pause|resume|disconnect]")
+	}
+}
+
+type scheduleMsg struct {
+	res integration.ScheduleResult
+	err error
+}
+
+func scheduleCmd(a *app.App, max int) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+		defer cancel()
+		res, err := a.ScheduleIntegrationTasks(ctx, max, 20)
+		return scheduleMsg{res: res, err: err}
+	}
 }
