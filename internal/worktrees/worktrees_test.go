@@ -41,8 +41,22 @@ func TestCreateInspectRemove(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if wt.Branch != "nimcode/session-1" || !strings.HasPrefix(wt.Path, root) {
+	if wt.Branch != "nimcode/session-1" {
 		t.Fatalf("worktree: %+v", wt)
+	}
+	// Paths are canonical; compare against the manager's authoritative root,
+	// not the possibly symlinked argument.
+	if rel, rerr := filepath.Rel(m.Root, wt.Path); rerr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		t.Fatalf("worktree path %s is not under managed root %s", wt.Path, m.Root)
+	}
+	if _, err := os.Stat(wt.Path); err != nil {
+		t.Fatalf("worktree directory missing: %v", err)
+	}
+	if out, err := exec.Command("git", "-C", wt.Path, "symbolic-ref", "--short", "HEAD").Output(); err != nil || strings.TrimSpace(string(out)) != "nimcode/session-1" {
+		t.Fatalf("worktree is not on its branch: %q %v", out, err)
+	}
+	if listed, err := m.List(ctx); err != nil || len(listed) != 1 || listed[0].Path != wt.Path {
+		t.Fatalf("immediately after create, list=%+v err=%v", listed, err)
 	}
 	if _, err := os.Stat(filepath.Join(wt.Path, "a.txt")); err != nil {
 		t.Fatal("worktree does not contain the repository")
@@ -108,7 +122,7 @@ func TestStaleReportedNotDeleted(t *testing.T) {
 	repoDir := repo(t)
 	root := filepath.Join(t.TempDir(), "trees")
 	m, _ := New(repoDir, root)
-	orphan := filepath.Join(root, "orphan")
+	orphan := filepath.Join(m.Root, "orphan")
 	os.MkdirAll(orphan, 0o755)
 	os.WriteFile(filepath.Join(orphan, "keep.txt"), []byte("user data"), 0o644)
 	stale, err := m.Stale(context.Background())
@@ -260,5 +274,36 @@ func TestConcurrentCreationAllRegistered(t *testing.T) {
 		if _, err := m.Get(ctx, session); err != nil {
 			t.Fatalf("%s vanished after another removal: %v", session, err)
 		}
+	}
+}
+
+func TestStaleWithSymlinkedRoot(t *testing.T) {
+	repoDir := repo(t)
+	realRoot := filepath.Join(t.TempDir(), "real-trees")
+	if err := os.MkdirAll(realRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(t.TempDir(), "alias-trees")
+	if err := os.Symlink(realRoot, alias); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	m, err := New(repoDir, alias)
+	if err != nil {
+		t.Fatal(err)
+	}
+	orphan := filepath.Join(m.Root, "orphan")
+	if err := os.MkdirAll(orphan, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	keep := filepath.Join(orphan, "keep.txt")
+	if err := os.WriteFile(keep, []byte("user data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stale, err := m.Stale(context.Background())
+	if err != nil || len(stale) != 1 || stale[0] != orphan {
+		t.Fatalf("stale through symlinked root: %v %v", stale, err)
+	}
+	if _, err := os.Stat(keep); err != nil {
+		t.Fatal("stale reporting deleted user data")
 	}
 }
