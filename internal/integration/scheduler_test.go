@@ -8,19 +8,6 @@ import (
 	"time"
 )
 
-func taskIDs(t *testing.T, s *Store, group string) map[string]string {
-	t.Helper()
-	list, err := s.Tasks(context.Background(), group)
-	if err != nil {
-		t.Fatal(err)
-	}
-	out := map[string]string{}
-	for _, task := range list {
-		out[task.Title] = task.ID
-	}
-	return out
-}
-
 func TestScheduleDependenciesAndConcurrency(t *testing.T) {
 	s, ctx := setupGroup(t)
 	ids := map[string]string{}
@@ -74,7 +61,6 @@ func TestScheduleDependenciesAndConcurrency(t *testing.T) {
 			t.Fatalf("task not completed with report: %+v", task)
 		}
 	}
-	_ = ids
 }
 
 func TestScheduleFailureBlocksDependents(t *testing.T) {
