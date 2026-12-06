@@ -104,6 +104,14 @@ func versionString() string { return version.Version }
 
 func commandNames() []string { return commands.Names() }
 
+// tailArgs returns args without the first element, safely for empty input.
+func tailArgs(args []string) []string {
+	if len(args) < 2 {
+		return nil
+	}
+	return args[1:]
+}
+
 func (m *Model) bg() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), 15*time.Second)
 }
@@ -669,7 +677,7 @@ func (m *Model) executeSlash(raw string) tea.Cmd {
 		if len(cmd.Args) > 0 {
 			sub = cmd.Args[0]
 		}
-		rest := cmd.Args[1:]
+		rest := tailArgs(cmd.Args)
 		switch sub {
 		case "register":
 			if len(rest) < 2 {
@@ -796,7 +804,7 @@ func (m *Model) runGit(args []string) tea.Cmd {
 	if len(args) > 0 {
 		sub = args[0]
 	}
-	rest := args[1:]
+	rest := tailArgs(args)
 	switch sub {
 	case "status":
 		m.notice(m.app.GitStatusText(ctx))
@@ -967,7 +975,7 @@ func (m *Model) runMemory(args []string) tea.Cmd {
 	if len(args) > 0 {
 		sub = args[0]
 	}
-	rest := args[1:]
+	rest := tailArgs(args)
 	switch sub {
 	case "list":
 		entries, err := m.app.Memory.List(ctx, memory.Filter{Limit: 30})
@@ -1334,7 +1342,7 @@ func (m *Model) runIntegrate(args []string) {
 	if len(args) > 0 {
 		sub = args[0]
 	}
-	rest := args[1:]
+	rest := tailArgs(args)
 	switch sub {
 	case "create":
 		if len(rest) < 1 {
