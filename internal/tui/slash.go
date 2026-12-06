@@ -836,6 +836,19 @@ func (m *Model) executeSlash(raw string) tea.Cmd {
 			m.errored("usage: /collab [register <session> <role>|list|delegate <session> <title>|done <task>]")
 		}
 
+	case "runs":
+		if len(m.runs) == 0 {
+			m.notice("no runs recorded in this process")
+			return nil
+		}
+		var b strings.Builder
+		for _, r := range m.runs {
+			fmt.Fprintf(&b, "  %s  %-10s %-18s %8s  in %d / out %d  tools %d  %s\n",
+				r.Start.Format("15:04:05"), r.Session, truncate(r.Command, 18),
+				r.Duration.Round(100*time.Millisecond), r.In, r.Out, r.Tools, r.Result)
+		}
+		m.notice(strings.TrimRight(b.String(), "\n"))
+
 	case "resume":
 		m.runResume(cmd.Args)
 

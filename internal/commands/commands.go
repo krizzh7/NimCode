@@ -96,6 +96,7 @@ var Specs = []Spec{
 	{Name: "plugins", Usage: "/plugins", Help: "list loaded workspace plugins"},
 	{Name: "skills", Usage: "/skills", Help: "list available project skills"},
 	{Name: "skill", Usage: "/skill <name|off>", Help: "apply a skill to the next request"},
+	{Name: "runs", Usage: "/runs", Help: "show execution summaries for recent runs"},
 	{Name: "benchmark", Usage: "/benchmark [run|model|history]", Help: "run or inspect repeatable benchmark suites"},
 	{Name: "compare", Usage: "/compare <prompt>", Help: "compare the current and configured models side by side"},
 	{Name: "collab", Usage: "/collab [register|list|delegate|done]", Help: "agent roles and delegation"},

@@ -110,7 +110,15 @@ type Model struct {
 	hoverID      string
 	panel        string
 	pulse        int
-	memMB        int64
+
+	runActive  bool
+	runStart   time.Time
+	runCommand string
+	runTools   int
+	runIn      int
+	runOut     int
+	runs       []runStat
+	memMB      int64
 }
 
 type agentEventMsg agent.Event
@@ -738,6 +746,10 @@ func (m *Model) submit() tea.Cmd {
 		return m.executeSlash(raw)
 	}
 	m.items = append(m.items, chatItem{kind: "user", text: raw, at: time.Now()})
+	m.runActive = true
+	m.runStart = time.Now()
+	m.runCommand = raw
+	m.runTools, m.runIn, m.runOut = 0, 0, 0
 	return m.startRun(func(ctx context.Context, em func(agent.Event)) error {
 		return m.app.Send(ctx, raw, em)
 	})
@@ -779,6 +791,9 @@ func (m *Model) handleAgentEvent(ev agent.Event) tea.Cmd {
 			m.items = append(m.items, chatItem{kind: "tool", call: &c, state: "running", at: time.Now()})
 			m.assistantIdx = -1
 			m.activityAdd("→ " + c.Name)
+			if m.runActive {
+				m.runTools++
+			}
 			m.renderItems()
 		}
 	case agent.EventToolEnd:
@@ -809,6 +824,10 @@ func (m *Model) handleAgentEvent(ev agent.Event) tea.Cmd {
 		if ev.Usage != nil {
 			m.usageIn += ev.Usage.InputTokens
 			m.usageOut += ev.Usage.OutputTokens
+			if m.runActive {
+				m.runIn += ev.Usage.InputTokens
+				m.runOut += ev.Usage.OutputTokens
+			}
 		}
 	case agent.EventState:
 		if m.state != string(ev.State) {
@@ -828,9 +847,45 @@ func (m *Model) handleAgentEvent(ev agent.Event) tea.Cmd {
 		m.cancel = nil
 		m.state = string(ev.State)
 		m.activityAdd("done: " + m.state)
+		if m.runActive {
+			m.finishRun(m.state)
+			m.runActive = false
+		}
 		m.renderItems()
 	}
 	return waitForEvent(m.events)
+}
+
+// runStat is one completed agent run.
+type runStat struct {
+	Command  string
+	Session  string
+	Model    string
+	Start    time.Time
+	Duration time.Duration
+	In       int
+	Out      int
+	Tools    int
+	Result   string
+}
+
+// finishRun records a completed run and posts a summary with real values.
+func (m *Model) finishRun(result string) {
+	dur := time.Since(m.runStart)
+	session := "-"
+	if m.app.Session != nil {
+		session = m.app.Session.Alias
+	}
+	stat := runStat{
+		Command: truncate(m.runCommand, 60), Session: session, Model: m.app.Cfg.Model,
+		Start: m.runStart, Duration: dur, In: m.runIn, Out: m.runOut, Tools: m.runTools, Result: result,
+	}
+	m.runs = append([]runStat{stat}, m.runs...)
+	if len(m.runs) > 50 {
+		m.runs = m.runs[:50]
+	}
+	m.notice(fmt.Sprintf("run summary · %s · %s · %d tool(s) · in %d / out %d tokens · %s",
+		dur.Round(100*time.Millisecond), m.app.Cfg.Model, m.runTools, m.runIn, m.runOut, result))
 }
 
 func outcomeState(o tools.Outcome) string {
@@ -1063,7 +1118,14 @@ func (m *Model) statusView() string {
 		}
 		right += "  "
 	}
-	right += fmt.Sprintf("%s · %dMB", ws, m.memMB)
+	snap := m.app.Metrics.Snapshot()
+	ctxText := ""
+	if snap.ContextBudget > 0 {
+		ctxText = fmt.Sprintf("ctx %.0f%% · ", float64(snap.ContextTokens)/float64(snap.ContextBudget)*100)
+	} else if snap.ContextTokens > 0 {
+		ctxText = fmt.Sprintf("ctx %d · ", snap.ContextTokens)
+	}
+	right += fmt.Sprintf("%s%s · %dMB", ctxText, ws, m.memMB)
 	hints := "  ctrl+p commands · ctrl+o tools · tab focus · /help"
 	if m.width < 110 {
 		hints = ""

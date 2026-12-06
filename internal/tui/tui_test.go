@@ -860,3 +860,42 @@ func TestSuggestionEscapeAndNormalText(t *testing.T) {
 		t.Fatal("suggestions opened for normal text")
 	}
 }
+
+func TestRunSummaryAndHistory(t *testing.T) {
+	m, _ := testModel(t)
+	m.events = make(chan agent.Event, 8)
+	m.runActive = true
+	m.runStart = time.Now().Add(-2 * time.Second)
+	m.runCommand = "explain the parser"
+
+	call := tools.Call{ID: "c1", Name: "read_file", Arguments: `{"path":"a.go"}`}
+	m, _ = step(t, m, agentEventMsg(agent.Event{Kind: agent.EventToolStart, Call: &call}))
+	m, _ = step(t, m, agentEventMsg(agent.Event{Kind: agent.EventUsage, Usage: &provider.Usage{InputTokens: 10, OutputTokens: 4}}))
+	m, _ = step(t, m, agentEventMsg(agent.Event{Kind: agent.EventDone, State: agent.StateDone}))
+
+	if len(m.runs) != 1 {
+		t.Fatalf("runs: %d", len(m.runs))
+	}
+	r := m.runs[0]
+	if r.Tools != 1 || r.In != 10 || r.Out != 4 || r.Result != "done" {
+		t.Fatalf("run stat: %+v", r)
+	}
+	if r.Duration < time.Second {
+		t.Fatalf("duration not measured: %s", r.Duration)
+	}
+	found := false
+	for _, it := range m.items {
+		if it.kind == "notice" && strings.Contains(it.text, "run summary") && strings.Contains(it.text, "in 10 / out 4") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("run summary notice missing")
+	}
+	m = typeText(t, m, "/runs")
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+	last := m.items[len(m.items)-1]
+	if !strings.Contains(last.text, "explain the parser") {
+		t.Fatalf("/runs output: %q", last.text)
+	}
+}
