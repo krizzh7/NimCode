@@ -14,6 +14,7 @@ import (
 	"github.com/nimcode/nimcode/internal/agent"
 	"github.com/nimcode/nimcode/internal/config"
 	ctxpkg "github.com/nimcode/nimcode/internal/context"
+	"github.com/nimcode/nimcode/internal/continuity"
 	"github.com/nimcode/nimcode/internal/conv"
 	"github.com/nimcode/nimcode/internal/gitx"
 	"github.com/nimcode/nimcode/internal/integration"
@@ -57,6 +58,7 @@ type App struct {
 	Skills      *skills.Set
 	Plugins     *plugins.Set
 	Integration *integration.Store
+	Continuity  *continuity.Store
 
 	mu           sync.Mutex
 	idxMu        sync.RWMutex
@@ -185,6 +187,14 @@ func New(ctx context.Context, cfg *config.Config, approver permissions.Approver)
 		return nil, fmt.Errorf("open integration store: %w", err)
 	}
 	a.Integration = integ
+	cont, err := continuity.Open(cfg.DBPath())
+	if err != nil {
+		integ.Close()
+		mem.Close()
+		store.Close()
+		return nil, fmt.Errorf("open continuity store: %w", err)
+	}
+	a.Continuity = cont
 	sess, err := store.Create(ctx, sessions.Session{
 		Workspace: ws.Root,
 		Provider:  cfg.Provider,
@@ -307,7 +317,13 @@ func (a *App) Send(ctx context.Context, prompt string, em func(agent.Event)) err
 	if skillPrompt := a.takeSkillPrompt(); skillPrompt != "" {
 		runPrompt = skillPrompt + "\n\nUser request:\n" + prompt
 	}
+	a.saveCheckpoint(ctx, prompt, "Running", "await the model response", continuity.TrustAgentProposed, em)
 	err := a.Agent.Run(ctx, runPrompt, wrapped)
+	finalState, finalNext := "Completed", "review the result"
+	if err != nil {
+		finalState, finalNext = "Failed", "inspect the failure; use /recover or retry"
+	}
+	a.saveCheckpoint(ctx, prompt, finalState, finalNext, continuity.TrustAgentProposed, em)
 	if task != nil {
 		if err != nil {
 			plan, perr := task.Finish(false)
@@ -986,6 +1002,9 @@ func (a *App) Close() error {
 		err := a.Store.Close()
 		if a.Integration != nil {
 			_ = a.Integration.Close()
+		}
+		if a.Continuity != nil {
+			_ = a.Continuity.Close()
 		}
 		if a.Memory != nil {
 			_ = a.Memory.Close()

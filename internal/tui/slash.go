@@ -172,6 +172,30 @@ func (m *Model) executeSlash(raw string) tea.Cmd {
 		}
 
 	case "context":
+		if len(cmd.Args) > 0 && cmd.Args[0] == "status" {
+			ctx, cancel := m.bg()
+			defer cancel()
+			snap := m.app.Metrics.Snapshot()
+			var b strings.Builder
+			fmt.Fprintf(&b, "context: %d/%d tokens\nsession: %s\n", snap.ContextTokens, snap.ContextBudget, m.app.CurrentSession())
+			if cp, interrupted, err := m.app.RestoreContinuity(ctx); err == nil && cp != nil {
+				fmt.Fprintf(&b, "checkpoint v%d  state=%s  interrupted=%v\nnext: %s\n", cp.Version, cp.TaskState, interrupted, cp.NextAction)
+				if interrupted {
+					b.WriteString("interrupted work detected: review it; destructive operations are never re-run automatically\n")
+				}
+			} else {
+				b.WriteString("no checkpoint recorded yet\n")
+			}
+			if mem, err := m.app.CurrentSessionMemory(ctx); err == nil && mem != nil {
+				fmt.Fprintf(&b, "session memory: %s\n", mem.CurrentTask)
+			}
+			m.notice(strings.TrimRight(b.String(), "\n"))
+			return nil
+		}
+		if len(cmd.Args) > 0 && cmd.Args[0] == "explain" {
+			m.notice(limitLines(m.app.ContextPreview(strings.Join(cmd.Args[1:], " ")), 300))
+			return nil
+		}
 		m.notice(limitLines(m.app.ContextPreview(strings.Join(cmd.Args, " ")), 300))
 
 	case "map":
@@ -922,7 +946,68 @@ func (m *Model) runMemory(args []string) tea.Cmd {
 		} else {
 			m.notice("corrected " + rest[0])
 		}
-	case "context":
+	case "checkpoint":
+		cp, err := m.app.SaveManualCheckpoint(ctx)
+		if err != nil {
+			m.errored(err.Error())
+		} else {
+			m.notice(fmt.Sprintf("checkpoint v%d saved (%s)", cp.Version, cp.ID))
+		}
+	case "history":
+		list, err := m.app.ContinuityHistory(ctx, 20)
+		if err != nil {
+			m.errored(err.Error())
+			return nil
+		}
+		if len(list) == 0 {
+			m.notice("no checkpoints")
+			return nil
+		}
+		var b strings.Builder
+		for _, cp := range list {
+			fmt.Fprintf(&b, "  v%-3d %-10s %-22s %s\n", cp.Version, cp.TaskState, cp.CreatedAt.Local().Format("2006-01-02 15:04"), truncate(cp.NextAction, 50))
+		}
+		m.notice(strings.TrimRight(b.String(), "\n"))
+	case "restore":
+		cp, interrupted, err := m.app.RestoreContinuity(ctx)
+		if err != nil {
+			m.errored(err.Error())
+			return nil
+		}
+		if cp == nil {
+			m.notice("no checkpoint to restore")
+			return nil
+		}
+		m.notice(fmt.Sprintf("latest checkpoint v%d\nstate: %s\ninterrupted: %v\nnext action: %s\n(review before acting; nothing is re-run automatically)", cp.Version, cp.TaskState, interrupted, cp.NextAction))
+	case "show":
+		cp, _, err := m.app.RestoreContinuity(ctx)
+		if err != nil || cp == nil {
+			m.notice("no checkpoint")
+			return nil
+		}
+		var b strings.Builder
+		fmt.Fprintf(&b, "checkpoint v%d  %s  trust=%s\nobjective: %s\nstate: %s\nnext: %s\n", cp.Version, cp.ID, cp.Trust, cp.Objective, cp.TaskState, cp.NextAction)
+		for _, x := range []struct {
+			name string
+			vals []string
+		}{{"completed", cp.Completed}, {"remaining", cp.Remaining}, {"decisions", cp.Decisions}, {"files", cp.FileChanges}, {"errors", cp.Errors}, {"approvals", cp.OutstandingApprovals}} {
+			if len(x.vals) > 0 {
+				fmt.Fprintf(&b, "%s:\n  %s\n", x.name, strings.Join(x.vals, "\n  "))
+			}
+		}
+		m.notice(strings.TrimRight(b.String(), "\n"))
+	case "status":
+		snap := m.app.Metrics.Snapshot()
+		var b strings.Builder
+		fmt.Fprintf(&b, "session: %s\ncontext: %d/%d tokens\n", m.app.CurrentSession(), snap.ContextTokens, snap.ContextBudget)
+		if cp, interrupted, err := m.app.RestoreContinuity(ctx); err == nil && cp != nil {
+			fmt.Fprintf(&b, "checkpoint v%d  state=%s  interrupted=%v\nnext: %s\n", cp.Version, cp.TaskState, interrupted, cp.NextAction)
+		}
+		if mem, err := m.app.CurrentSessionMemory(ctx); err == nil && mem != nil {
+			fmt.Fprintf(&b, "memory: %s\n", mem.CurrentTask)
+		}
+		m.notice(strings.TrimRight(b.String(), "\n"))
+	case "context", "project":
 		text, err := m.app.Memory.ContextText(ctx, 2000)
 		if err != nil {
 			m.errored(err.Error())
