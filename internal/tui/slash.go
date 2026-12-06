@@ -131,10 +131,16 @@ func (m *Model) executeSlash(raw string) tea.Cmd {
 			m.notice("model: " + m.app.Cfg.Model + "\nAvailable:\n  " + strings.Join(list, "\n  ") + "\nSwitch with /model <name>")
 			return nil
 		}
-		if err := m.app.SwitchModel(cmd.Args[0]); err != nil {
+		ctx, cancel := m.bg()
+		defer cancel()
+		pkg, err := m.app.SwitchModelWithContext(ctx, cmd.Args[0])
+		if err != nil {
 			m.errored(err.Error())
 		} else {
 			m.notice("model switched to " + cmd.Args[0])
+			if len(pkg.Summarized) > 0 || len(pkg.Excluded) > 0 {
+				m.notice(pkg.Report())
+			}
 		}
 
 	case "provider":
@@ -570,6 +576,15 @@ func (m *Model) executeSlash(raw string) tea.Cmd {
 			m.assistantIdx = -1
 			m.renderItems()
 			m.notice("created " + sess.Alias + " (" + sess.ID + ")")
+
+		case "fork":
+			fork, msgs, err := m.app.ForkSession(ctx)
+			if err != nil {
+				m.errored(err.Error())
+				return nil
+			}
+			m.loadMessages(msgs)
+			m.notice("forked into " + fork.Alias + " (" + fork.ID + "); the original session is unchanged")
 
 		case "switch":
 			if len(cmd.Args) < 2 {
