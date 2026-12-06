@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version 3.1.0-dev" src="https://img.shields.io/badge/version-3.1.0--dev-76b900">
+  <img alt="Version 4.0.0-dev" src="https://img.shields.io/badge/version-4.0.0--dev-76b900">
   <img alt="Go 1.26+" src="https://img.shields.io/badge/Go-1.26+-00ADD8?logo=go&amp;logoColor=white">
   <img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue">
   <img alt="Platforms: Linux, macOS, Windows" src="https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-30363d">
@@ -225,7 +225,7 @@ measurements, not universal performance guarantees):
 
 ```console
 $ nimcode version
-NimCode 3.1.0-dev
+NimCode 4.0.0-dev
 
 $ nimcode benchmark --no-save
 Benchmark suite: deterministic
@@ -360,6 +360,34 @@ does not match this repository. See [docs/releasing.md](docs/releasing.md).
 Uninstall with `scripts/uninstall.sh`; configuration, sessions, and memories
 are preserved. Full walkthrough: [docs/first-install.md](docs/first-install.md).
 
+
+---
+
+## What's new in 4.0
+
+NimCode 4.0 turns the terminal agent into a hybrid multi-model collaboration
+environment:
+
+- **Multi-provider, multi-key registry** with priority, round-robin,
+  health-aware, rate-limit-aware, and user-selected key strategies.
+- **Encrypted credential vault** with key separation and Linux Secret Service
+  support; provider keys are never printed.
+- **Native Anthropic and Google Gemini adapters** alongside the
+  OpenAI-compatible providers (NVIDIA NIM remains the default preset).
+- **Context portability:** switch a session to another model with an explicit
+  retained/summarized/excluded report, or fork it while the original stays
+  resumable.
+- **Collaboration coordinator:** agent roles, bounded delegation, dependency
+  scheduling, and a persistent inter-session message feed.
+- **Git worktree isolation** with dirty-worktree protection and a TUI
+  dashboard.
+- **Integration plans** with conflict detection, version-bound approvals,
+  stale-approval rejection, rollback, and three-way merge.
+- **Resource and cost accounting** that never invents pricing.
+
+Full 4.0 status, including verified versus unverified capabilities, is in
+[docs/nimcode-4.0.md](docs/nimcode-4.0.md) and
+[docs/nimcode-4.0-final-report.md](docs/nimcode-4.0-final-report.md).
 ---
 
 ## Documentation
