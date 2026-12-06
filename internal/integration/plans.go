@@ -28,12 +28,6 @@ const (
 	PlanNeedsManual        = "NEEDS_MANUAL_INTERVENTION"
 )
 
-var planStatuses = map[string]bool{
-	PlanDraft: true, PlanAnalyzing: true, PlanConflictsFound: true, PlanAwaitingResolution: true,
-	PlanReady: true, PlanApproved: true, PlanApplying: true, PlanValidating: true,
-	PlanCompleted: true, PlanFailed: true, PlanCancelled: true, PlanRolledBack: true, PlanNeedsManual: true,
-}
-
 // PlanChange is one proposed file change.
 type PlanChange struct {
 	Path        string
