@@ -1,0 +1,171 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/nimcode/nimcode/internal/integration"
+)
+
+// IntegrationGroups lists integration groups.
+func (a *App) IntegrationGroups(ctx context.Context) ([]integration.Group, error) {
+	return a.Integration.Groups(ctx)
+}
+
+// CurrentIntegrationGroupID is the selected group, if any.
+func (a *App) CurrentIntegrationGroupID() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.currentGroup
+}
+
+func (a *App) setCurrentGroup(id string) {
+	a.mu.Lock()
+	a.currentGroup = id
+	a.mu.Unlock()
+}
+
+// CurrentIntegrationGroup resolves the selected group.
+func (a *App) CurrentIntegrationGroup(ctx context.Context) (*integration.Group, error) {
+	id := a.CurrentIntegrationGroupID()
+	if id == "" {
+		return nil, fmt.Errorf("no integration group selected; use /integrate create <name> or /integrate use <group>")
+	}
+	return a.Integration.Group(ctx, id)
+}
+
+// CreateIntegrationGroup creates a group, selects it, and joins the active
+// session.
+func (a *App) CreateIntegrationGroup(ctx context.Context, name string) (*integration.Group, error) {
+	g, err := a.Integration.CreateGroup(ctx, name, a.WS.Root)
+	if err != nil {
+		return nil, err
+	}
+	a.setCurrentGroup(g.ID)
+	if a.Session != nil {
+		if err := a.Integration.Join(ctx, g.ID, a.Session.ID, a.Session.Alias, a.Session.Role); err != nil {
+			return g, err
+		}
+	}
+	return g, nil
+}
+
+// UseIntegrationGroup selects an existing group.
+func (a *App) UseIntegrationGroup(ctx context.Context, ref string) (*integration.Group, error) {
+	g, err := a.Integration.Group(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	a.setCurrentGroup(g.ID)
+	return g, nil
+}
+
+// JoinIntegrationSession adds another session to the current group.
+func (a *App) JoinIntegrationSession(ctx context.Context, sessionRef string) error {
+	g, err := a.CurrentIntegrationGroup(ctx)
+	if err != nil {
+		return err
+	}
+	sess, err := a.Store.Find(ctx, sessionRef)
+	if err != nil {
+		return err
+	}
+	return a.Integration.Join(ctx, g.ID, sess.ID, sess.Alias, sess.Role)
+}
+
+// LeaveIntegrationSession removes the active session from the group.
+func (a *App) LeaveIntegrationSession(ctx context.Context) error {
+	g, err := a.CurrentIntegrationGroup(ctx)
+	if err != nil {
+		return err
+	}
+	if a.Session == nil {
+		return fmt.Errorf("no active session")
+	}
+	return a.Integration.Leave(ctx, g.ID, a.Session.ID)
+}
+
+// IntegrationMembers lists the current group's members.
+func (a *App) IntegrationMembers(ctx context.Context) ([]integration.Member, error) {
+	g, err := a.CurrentIntegrationGroup(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return a.Integration.Members(ctx, g.ID)
+}
+
+// SendIntegrationMessage routes a message from the active session. An empty
+// recipient broadcasts.
+func (a *App) SendIntegrationMessage(ctx context.Context, to, kind, content string) (*integration.Message, error) {
+	g, err := a.CurrentIntegrationGroup(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if a.Session == nil {
+		return nil, fmt.Errorf("no active session")
+	}
+	recipient := ""
+	if strings.TrimSpace(to) != "" {
+		sess, err := a.Store.Find(ctx, to)
+		if err != nil {
+			return nil, err
+		}
+		recipient = sess.ID
+	}
+	return a.Integration.Send(ctx, g.ID, a.Session.ID, recipient, kind, content)
+}
+
+// IntegrationMessages returns recent group messages.
+func (a *App) IntegrationMessages(ctx context.Context, limit int) ([]integration.Message, error) {
+	g, err := a.CurrentIntegrationGroup(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return a.Integration.Messages(ctx, g.ID, limit)
+}
+
+// IntegrationTasks returns the group task board.
+func (a *App) IntegrationTasks(ctx context.Context) ([]integration.Task, error) {
+	g, err := a.CurrentIntegrationGroup(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return a.Integration.Tasks(ctx, g.ID)
+}
+
+// AddIntegrationTask creates a task assigned to the active session.
+func (a *App) AddIntegrationTask(ctx context.Context, title, description string) (*integration.Task, error) {
+	g, err := a.CurrentIntegrationGroup(ctx)
+	if err != nil {
+		return nil, err
+	}
+	assignee := ""
+	if a.Session != nil {
+		assignee = a.Session.ID
+	}
+	return a.Integration.AddTask(ctx, g.ID, title, description, assignee, nil, 0)
+}
+
+// NextIntegrationTask returns the next dependency-ready task.
+func (a *App) NextIntegrationTask(ctx context.Context) (*integration.Task, error) {
+	g, err := a.CurrentIntegrationGroup(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return a.Integration.NextTask(ctx, g.ID)
+}
+
+// SetIntegrationTaskStatus updates a task's status and report.
+func (a *App) SetIntegrationTaskStatus(ctx context.Context, id, status, report string) error {
+	return a.Integration.SetTaskStatus(ctx, id, status, report)
+}
+
+// SetIntegrationGroupStatus pauses, resumes, or closes the group.
+func (a *App) SetIntegrationGroupStatus(ctx context.Context, status string) error {
+	g, err := a.CurrentIntegrationGroup(ctx)
+	if err != nil {
+		return err
+	}
+	return a.Integration.SetGroupStatus(ctx, g.ID, status)
+}

@@ -16,6 +16,7 @@ import (
 	ctxpkg "github.com/nimcode/nimcode/internal/context"
 	"github.com/nimcode/nimcode/internal/conv"
 	"github.com/nimcode/nimcode/internal/gitx"
+	"github.com/nimcode/nimcode/internal/integration"
 	"github.com/nimcode/nimcode/internal/memory"
 	"github.com/nimcode/nimcode/internal/metrics"
 	"github.com/nimcode/nimcode/internal/orchestra"
@@ -35,37 +36,39 @@ import (
 
 // App is one running NimCode session.
 type App struct {
-	Cfg        *config.Config
-	Provider   provider.Provider
-	WS         *workspace.Workspace
-	Perm       *permissions.Engine
-	Exec       *tools.Executor
-	Agent      *agent.Agent
-	Store      *sessions.Store
-	Metrics    *metrics.Metrics
-	Context    *ctxpkg.Manager
-	Index      *ctxpkg.Index
-	IndexErr   error
-	Git        *gitx.Repo
-	Session    *sessions.Session
-	Approver   permissions.Approver
-	Recovery   *recovery.Engine
-	Team       *orchestra.Orchestrator
-	mcpServers []mcpServer
-	Memory     *memory.Store
-	Skills     *skills.Set
-	Plugins    *plugins.Set
+	Cfg         *config.Config
+	Provider    provider.Provider
+	WS          *workspace.Workspace
+	Perm        *permissions.Engine
+	Exec        *tools.Executor
+	Agent       *agent.Agent
+	Store       *sessions.Store
+	Metrics     *metrics.Metrics
+	Context     *ctxpkg.Manager
+	Index       *ctxpkg.Index
+	IndexErr    error
+	Git         *gitx.Repo
+	Session     *sessions.Session
+	Approver    permissions.Approver
+	Recovery    *recovery.Engine
+	Team        *orchestra.Orchestrator
+	mcpServers  []mcpServer
+	Memory      *memory.Store
+	Skills      *skills.Set
+	Plugins     *plugins.Set
+	Integration *integration.Store
 
-	mu          sync.Mutex
-	idxMu       sync.RWMutex
-	recoveryMu  sync.Mutex
-	lastTask    *recovery.Task
-	lastPlan    *recovery.Plan
-	activeSkill string
-	saved       int
-	lastInput   int
-	lastOutput  int
-	closed      bool
+	mu           sync.Mutex
+	idxMu        sync.RWMutex
+	recoveryMu   sync.Mutex
+	lastTask     *recovery.Task
+	lastPlan     *recovery.Plan
+	activeSkill  string
+	currentGroup string
+	saved        int
+	lastInput    int
+	lastOutput   int
+	closed       bool
 }
 
 // New builds the runtime. Indexing failures are recorded but do not prevent
@@ -175,6 +178,13 @@ func New(ctx context.Context, cfg *config.Config, approver permissions.Approver)
 		return nil, fmt.Errorf("open project memory: %w", err)
 	}
 	a.Memory = mem
+	integ, err := integration.Open(cfg.DBPath())
+	if err != nil {
+		mem.Close()
+		store.Close()
+		return nil, fmt.Errorf("open integration store: %w", err)
+	}
+	a.Integration = integ
 	sess, err := store.Create(ctx, sessions.Session{
 		Workspace: ws.Root,
 		Provider:  cfg.Provider,
@@ -971,6 +981,9 @@ func (a *App) Close() error {
 	}
 	if a.Store != nil {
 		err := a.Store.Close()
+		if a.Integration != nil {
+			_ = a.Integration.Close()
+		}
 		if a.Memory != nil {
 			_ = a.Memory.Close()
 		}

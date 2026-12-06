@@ -588,6 +588,9 @@ func (m *Model) executeSlash(raw string) tea.Cmd {
 			m.errored("usage: /session [new|switch <x>|rename <x> <alias>|close <x>|status]")
 		}
 
+	case "integrate":
+		m.runIntegrate(cmd.Args)
+
 	case "resume":
 		m.runResume(cmd.Args)
 
@@ -1128,5 +1131,207 @@ func waitAuthMsg(ch chan tea.Msg) tea.Cmd {
 			return mcpAuthDoneMsg{}
 		}
 		return msg
+	}
+}
+
+// runIntegrate implements multi-session integration commands.
+func (m *Model) runIntegrate(args []string) {
+	ctx, cancel := m.bg()
+	defer cancel()
+	sub := "status"
+	if len(args) > 0 {
+		sub = args[0]
+	}
+	rest := args[1:]
+	switch sub {
+	case "create":
+		if len(rest) < 1 {
+			m.errored("usage: /integrate create <name>")
+			return
+		}
+		g, err := m.app.CreateIntegrationGroup(ctx, rest[0])
+		if err != nil {
+			m.errored(err.Error())
+		} else {
+			m.notice("created integration group " + g.Name + " (" + g.ID + ")")
+		}
+	case "use":
+		if len(rest) < 1 {
+			m.errored("usage: /integrate use <group>")
+			return
+		}
+		g, err := m.app.UseIntegrationGroup(ctx, rest[0])
+		if err != nil {
+			m.errored(err.Error())
+		} else {
+			m.notice("using integration group " + g.Name)
+		}
+	case "groups":
+		groups, err := m.app.IntegrationGroups(ctx)
+		if err != nil {
+			m.errored(err.Error())
+			return
+		}
+		if len(groups) == 0 {
+			m.notice("no integration groups")
+			return
+		}
+		var b strings.Builder
+		for _, g := range groups {
+			fmt.Fprintf(&b, "  %-20s %-10s %s\n", g.Name, g.Status, g.ID)
+		}
+		m.notice(strings.TrimRight(b.String(), "\n"))
+	case "join", "invite":
+		if len(rest) < 1 {
+			m.errored("usage: /integrate " + sub + " <session>")
+			return
+		}
+		if err := m.app.JoinIntegrationSession(ctx, rest[0]); err != nil {
+			m.errored(err.Error())
+		} else {
+			m.notice("joined " + rest[0] + " to the integration group")
+		}
+	case "leave":
+		if err := m.app.LeaveIntegrationSession(ctx); err != nil {
+			m.errored(err.Error())
+		} else {
+			m.notice("left the integration group")
+		}
+	case "message":
+		if len(rest) < 2 {
+			m.errored("usage: /integrate message <session> <message>")
+			return
+		}
+		if _, err := m.app.SendIntegrationMessage(ctx, rest[0], "direct", strings.Join(rest[1:], " ")); err != nil {
+			m.errored(err.Error())
+		} else {
+			m.notice("message sent to " + rest[0])
+		}
+	case "broadcast":
+		if len(rest) < 1 {
+			m.errored("usage: /integrate broadcast <message>")
+			return
+		}
+		if _, err := m.app.SendIntegrationMessage(ctx, "", "broadcast", strings.Join(rest, " ")); err != nil {
+			m.errored(err.Error())
+		} else {
+			m.notice("broadcast sent")
+		}
+	case "status":
+		g, err := m.app.CurrentIntegrationGroup(ctx)
+		if err != nil {
+			m.errored(err.Error())
+			return
+		}
+		members, _ := m.app.IntegrationMembers(ctx)
+		var b strings.Builder
+		fmt.Fprintf(&b, "group: %s (%s)  status: %s\n", g.Name, g.ID, g.Status)
+		fmt.Fprintf(&b, "workspace: %s\n", g.Workspace)
+		fmt.Fprintf(&b, "active session: %s\n", m.app.CurrentSession())
+		b.WriteString("members:\n")
+		for _, mem := range members {
+			fmt.Fprintf(&b, "  %-12s %-10s %s\n", mem.Alias, mem.Role, mem.SessionID)
+		}
+		m.notice(strings.TrimRight(b.String(), "\n"))
+	case "tasks":
+		tasks, err := m.app.IntegrationTasks(ctx)
+		if err != nil {
+			m.errored(err.Error())
+			return
+		}
+		if len(tasks) == 0 {
+			m.notice("no tasks")
+			return
+		}
+		var b strings.Builder
+		for _, task := range tasks {
+			fmt.Fprintf(&b, "  %-8s %-10s p%-3d %s\n", task.ID, task.Status, task.Priority, task.Title)
+			if task.Report != "" {
+				b.WriteString("           report: " + truncate(task.Report, 80) + "\n")
+			}
+		}
+		m.notice(strings.TrimRight(b.String(), "\n"))
+	case "task":
+		if len(rest) < 1 {
+			m.errored("usage: /integrate task add <title> | next | done <id> [report]")
+			return
+		}
+		switch rest[0] {
+		case "add":
+			if len(rest) < 2 {
+				m.errored("usage: /integrate task add <title>")
+				return
+			}
+			task, err := m.app.AddIntegrationTask(ctx, strings.Join(rest[1:], " "), "")
+			if err != nil {
+				m.errored(err.Error())
+			} else {
+				m.notice("created task " + task.ID + ": " + task.Title)
+			}
+		case "next":
+			task, err := m.app.NextIntegrationTask(ctx)
+			if err != nil {
+				m.errored(err.Error())
+			} else if task == nil {
+				m.notice("no ready tasks")
+			} else {
+				m.notice(fmt.Sprintf("%s p%d %s\n%s", task.ID, task.Priority, task.Title, task.Description))
+			}
+		case "done":
+			if len(rest) < 2 {
+				m.errored("usage: /integrate task done <id> [report]")
+				return
+			}
+			report := ""
+			if len(rest) > 2 {
+				report = strings.Join(rest[2:], " ")
+			}
+			if err := m.app.SetIntegrationTaskStatus(ctx, rest[1], "Completed", report); err != nil {
+				m.errored(err.Error())
+			} else {
+				m.notice("completed " + rest[1])
+			}
+		default:
+			m.errored("usage: /integrate task add <title> | next | done <id> [report]")
+		}
+	case "pause", "resume":
+		status := "paused"
+		if sub == "resume" {
+			status = "active"
+		}
+		if err := m.app.SetIntegrationGroupStatus(ctx, status); err != nil {
+			m.errored(err.Error())
+		} else {
+			m.notice("integration " + status)
+		}
+	case "disconnect":
+		if err := m.app.SetIntegrationGroupStatus(ctx, "closed"); err != nil {
+			m.errored(err.Error())
+		} else {
+			m.notice("integration group disconnected")
+		}
+	case "history":
+		msgs, err := m.app.IntegrationMessages(ctx, 50)
+		if err != nil {
+			m.errored(err.Error())
+			return
+		}
+		if len(msgs) == 0 {
+			m.notice("no messages")
+			return
+		}
+		var b strings.Builder
+		for _, msg := range msgs {
+			to := msg.To
+			if to == "" {
+				to = "all"
+			}
+			fmt.Fprintf(&b, "  %s → %s [%s] %s\n", msg.From, to, msg.Kind, truncate(msg.Content, 100))
+		}
+		m.notice(strings.TrimRight(b.String(), "\n"))
+	case "files":
+		m.notice("shared file activity tracking is not implemented yet (next phase)")
+	default:
+		m.errored("usage: /integrate [create|use|groups|join|invite|leave|message|broadcast|status|tasks|task|history|pause|resume|disconnect]")
 	}
 }
