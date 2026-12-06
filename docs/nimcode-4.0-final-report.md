@@ -73,3 +73,24 @@ single-session use still works. Existing commands and tests continue to pass.
 
 Branch `feature/nimcode-4.0-multi-model-collaboration`; the final hardening
 commit follows. Nothing has been pushed, merged, tagged, or published.
+
+## Definition-of-done acceptance matrix
+
+No real-model end-to-end workflow was executed in this environment (no API
+key). Status below reflects actual tests.
+
+| Test | Status | Evidence |
+|---|---|---|
+| 1. Multiple API keys | Verified (engine) | `providers` selection/health tests; `credentials` vault tests; `app.keySource` priority/failover test |
+| 2. Model switching | Verified (engine) | `SwitchModelWithContext` retention-report test; history preserved |
+| 3. Session forking | Verified | `TestForkSessionIndependent` |
+| 4. Multi-agent collaboration | Verified (engine) | `collab` role/delegation tests; `app` collab registration/delegation test |
+| 5. Parallel implementation on worktrees | Partial | scheduler concurrency tests and worktree tests exist separately; no combined worktree+scheduler end-to-end test |
+| 6. Inter-model communication | Verified (engine) | integration message routing tests; peer-injection cursor test |
+| 7. Integration | Partial | plan lifecycle, stale approval, rollback, merge tests; no end-to-end collection/apply from live sessions |
+| 8. Restart recovery | Verified (storage) | session, integration, continuity, and runtime MCP persistence tests |
+| 9. Backward compatibility | Verified | full suite including legacy session migration |
+| 10. Security | Verified (tested controls) | containment, permissions, redaction, encryption, trust-gate tests; Docker/NVIDIA external |
+
+"Engine" means the subsystems were tested with deterministic mocks, not that a
+live multi-model session was observed.
