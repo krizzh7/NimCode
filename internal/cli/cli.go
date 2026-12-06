@@ -26,6 +26,7 @@ import (
 	"github.com/nimcode/nimcode/internal/review"
 	"github.com/nimcode/nimcode/internal/sessions"
 	"github.com/nimcode/nimcode/internal/tui"
+	"github.com/nimcode/nimcode/internal/update"
 	"github.com/nimcode/nimcode/internal/version"
 	"github.com/nimcode/nimcode/internal/worktrees"
 	"github.com/spf13/cobra"
@@ -85,7 +86,7 @@ func newRoot() *cobra.Command {
 	pf.StringVar(&fl.logLevel, "log-level", "", "log level: debug, info, warn, error")
 	pf.IntVar(&fl.maxSteps, "max-steps", 0, "maximum agent steps per task")
 
-	root.AddCommand(newRun(), newTeam(), newReviewCmd(), newVerifyCmd(), newMemoryCmd(), newBenchmarkCmd(), newCompareCmd(), newDepsCmd(), newProviderCmd(), newKeysCmd(), newWorktreeCmd(), newInit(), newConfigCmd(), newDoctor(), newSessions(), newVersion())
+	root.AddCommand(newRun(), newTeam(), newReviewCmd(), newVerifyCmd(), newMemoryCmd(), newBenchmarkCmd(), newCompareCmd(), newDepsCmd(), newProviderCmd(), newKeysCmd(), newWorktreeCmd(), newUpdateCmd(), newInit(), newConfigCmd(), newDoctor(), newSessions(), newVersion())
 	return root
 }
 
@@ -761,6 +762,42 @@ func newWorktreeCmd() *cobra.Command {
 	}
 	cmd.AddCommand(list, create, status, remove, stale)
 	return cmd
+}
+
+func newUpdateCmd() *cobra.Command {
+	return &cobra.Command{
+		Use: "update", Short: "Check for a newer NimCode release",
+		RunE: func(c *cobra.Command, args []string) error {
+			cfg, err := resolveConfig(c)
+			if err != nil {
+				return err
+			}
+			ctx, stop := signal.NotifyContext(context.Background(), terminationSignals()...)
+			defer stop()
+			ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+			defer cancel()
+			info, err := update.CheckCached(ctx, nil, update.DefaultAPI, version.Version, update.DefaultCachePath(cfg.DataDir()), time.Hour)
+			if err != nil {
+				return fmt.Errorf("could not check for updates: %w", err)
+			}
+			out := c.OutOrStdout()
+			fmt.Fprintf(out, "current: %s\n", version.Version)
+			if info.Latest == "" {
+				fmt.Fprintln(out, "no published release was found")
+				return nil
+			}
+			fmt.Fprintf(out, "latest:  %s\n", info.Latest)
+			if !info.Newer {
+				fmt.Fprintln(out, "NimCode is up to date")
+				return nil
+			}
+			fmt.Fprintf(out, "\nUpdate available: %s\n%s\n\n", info.Latest, info.URL)
+			fmt.Fprintln(out, "Update with the installer once the release is published:")
+			fmt.Fprintf(out, "  curl -fsSL https://raw.githubusercontent.com/krizzh7/NimCode/master/scripts/install.sh | sh -s -- --version %s --force\n", info.Latest)
+			fmt.Fprintln(out, "or rebuild from source: git pull && go build -trimpath -o nimcode ./cmd/nimcode")
+			return nil
+		},
+	}
 }
 
 func newInit() *cobra.Command {
