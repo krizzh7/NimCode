@@ -662,6 +662,64 @@ func (m *Model) executeSlash(raw string) tea.Cmd {
 		}
 		m.panel = "worktrees"
 
+	case "collab":
+		ctx, cancel := m.bg()
+		defer cancel()
+		sub := "list"
+		if len(cmd.Args) > 0 {
+			sub = cmd.Args[0]
+		}
+		rest := cmd.Args[1:]
+		switch sub {
+		case "register":
+			if len(rest) < 2 {
+				m.errored("usage: /collab register <session> <role>")
+			} else if err := m.app.RegisterCollabAgent(ctx, rest[0], rest[1]); err != nil {
+				m.errored(err.Error())
+			} else {
+				m.notice("registered " + rest[0] + " as " + rest[1])
+			}
+		case "list":
+			agents, err := m.app.CollabAgents(ctx)
+			if err != nil {
+				m.errored(err.Error())
+				return nil
+			}
+			if len(agents) == 0 {
+				m.notice("no agents registered; use /collab register <session> <role>")
+				return nil
+			}
+			var b strings.Builder
+			for _, ag := range agents {
+				fmt.Fprintf(&b, "  %-12s %-12s %-8s %s/%s\n", ag.Alias, ag.Role, ag.Status, ag.Provider, ag.Model)
+			}
+			m.notice(strings.TrimRight(b.String(), "\n"))
+		case "delegate":
+			if len(rest) < 2 {
+				m.errored("usage: /collab delegate <session> <task title>")
+			} else if task, err := m.app.DelegateCollabTask(ctx, rest[0], strings.Join(rest[1:], " ")); err != nil {
+				m.errored(err.Error())
+			} else {
+				m.notice("delegated " + task.ID + " to " + rest[0])
+			}
+		case "done":
+			if len(rest) < 1 {
+				m.errored("usage: /collab done <task-id> [report]")
+			} else {
+				report := ""
+				if len(rest) > 1 {
+					report = strings.Join(rest[1:], " ")
+				}
+				if err := m.app.CompleteCollabTask(ctx, rest[0], report); err != nil {
+					m.errored(err.Error())
+				} else {
+					m.notice("completed " + rest[0])
+				}
+			}
+		default:
+			m.errored("usage: /collab [register <session> <role>|list|delegate <session> <title>|done <task>]")
+		}
+
 	case "resume":
 		m.runResume(cmd.Args)
 

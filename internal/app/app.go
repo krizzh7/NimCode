@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nimcode/nimcode/internal/agent"
+	"github.com/nimcode/nimcode/internal/collab"
 	"github.com/nimcode/nimcode/internal/config"
 	ctxpkg "github.com/nimcode/nimcode/internal/context"
 	"github.com/nimcode/nimcode/internal/continuity"
@@ -61,6 +62,7 @@ type App struct {
 	Plugins     *plugins.Set
 	Integration *integration.Store
 	Continuity  *continuity.Store
+	Collab      *collab.Coordinator
 	Providers   *providers.Registry
 	Credentials credentials.SecretStore
 
@@ -71,6 +73,7 @@ type App struct {
 	lastPlan     *recovery.Plan
 	activeSkill  string
 	currentGroup string
+	collabGroup  string
 	saved        int
 	lastInput    int
 	lastOutput   int

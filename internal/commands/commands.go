@@ -98,6 +98,7 @@ var Specs = []Spec{
 	{Name: "skill", Usage: "/skill <name|off>", Help: "apply a skill to the next request"},
 	{Name: "benchmark", Usage: "/benchmark [run|model|history]", Help: "run or inspect repeatable benchmark suites"},
 	{Name: "compare", Usage: "/compare <prompt>", Help: "compare the current and configured models side by side"},
+	{Name: "collab", Usage: "/collab [register|list|delegate|done]", Help: "agent roles and delegation"},
 	{Name: "integrate", Usage: "/integrate [create|join|message|status|tasks|history]", Help: "multi-session integration group"},
 	{Name: "worktrees", Usage: "/worktrees", Help: "session worktree dashboard"},
 	{Name: "providers", Usage: "/providers", Help: "provider, model, and key health panel"},
