@@ -946,6 +946,8 @@ func (m *Model) runMemory(args []string) tea.Cmd {
 		} else {
 			m.notice("corrected " + rest[0])
 		}
+	case "view":
+		m.openContinuityView()
 	case "checkpoint":
 		cp, err := m.app.SaveManualCheckpoint(ctx)
 		if err != nil {
@@ -1266,6 +1268,8 @@ func (m *Model) runIntegrate(args []string) {
 		} else {
 			m.notice("using integration group " + g.Name)
 		}
+	case "view":
+		m.openIntegrationView()
 	case "groups":
 		groups, err := m.app.IntegrationGroups(ctx)
 		if err != nil {

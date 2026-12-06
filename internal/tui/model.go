@@ -95,12 +95,16 @@ type Model struct {
 	memoryConfirmed int
 	memoryProposed  int
 
-	authCh   chan tea.Msg
-	hotspots []hotspot
-	hoverID  string
-	panel    string
-	pulse    int
-	memMB    int64
+	authCh     chan tea.Msg
+	view       string
+	viewOffset int
+	intSnap    integrationSnapshot
+	contSnap   continuitySnapshot
+	hotspots   []hotspot
+	hoverID    string
+	panel      string
+	pulse      int
+	memMB      int64
 }
 
 type agentEventMsg agent.Event
@@ -422,6 +426,10 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	if m.panel != "" {
 		return m, m.handlePanelKey(msg)
+	}
+	if m.view != "" {
+		m.handleViewKey(msg.String())
+		return m, nil
 	}
 
 	switch msg.String() {
@@ -822,7 +830,12 @@ func (m *Model) View() string {
 	if leftW > 0 {
 		left = m.leftNavView(leftW, m.vp.Height, 1)
 	}
-	if len(m.items) == 0 {
+	switch {
+	case m.view == "integration":
+		center = m.integrationView(m.vp.Height)
+	case m.view == "continuity":
+		center = m.continuityView(m.vp.Height)
+	case len(m.items) == 0:
 		center = m.dashboardView(m.vp.Width, m.vp.Height, 1, leftW)
 	}
 	right := ""

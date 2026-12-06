@@ -52,6 +52,9 @@ func (a *App) SaveManualCheckpoint(ctx context.Context) (*continuity.Checkpoint,
 
 // ContinuityHistory lists checkpoints for the active session.
 func (a *App) ContinuityHistory(ctx context.Context, limit int) ([]continuity.Checkpoint, error) {
+	if a.Continuity == nil {
+		return nil, fmt.Errorf("continuity store is unavailable")
+	}
 	id, _, ok := a.continuitySession()
 	if !ok {
 		return nil, fmt.Errorf("no active session")
@@ -62,6 +65,9 @@ func (a *App) ContinuityHistory(ctx context.Context, limit int) ([]continuity.Ch
 // RestoreContinuity returns the latest checkpoint and interruption state. It
 // does not re-run anything.
 func (a *App) RestoreContinuity(ctx context.Context) (*continuity.Checkpoint, bool, error) {
+	if a.Continuity == nil {
+		return nil, false, fmt.Errorf("continuity store is unavailable")
+	}
 	id, _, ok := a.continuitySession()
 	if !ok {
 		return nil, false, fmt.Errorf("no active session")
@@ -71,6 +77,9 @@ func (a *App) RestoreContinuity(ctx context.Context) (*continuity.Checkpoint, bo
 
 // CurrentSessionMemory returns the working memory record, if any.
 func (a *App) CurrentSessionMemory(ctx context.Context) (*continuity.SessionMemory, error) {
+	if a.Continuity == nil {
+		return nil, fmt.Errorf("continuity store is unavailable")
+	}
 	id, _, ok := a.continuitySession()
 	if !ok {
 		return nil, fmt.Errorf("no active session")
