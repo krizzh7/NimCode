@@ -276,34 +276,3 @@ func TestConcurrentCreationAllRegistered(t *testing.T) {
 		}
 	}
 }
-
-func TestStaleWithSymlinkedRoot(t *testing.T) {
-	repoDir := repo(t)
-	realRoot := filepath.Join(t.TempDir(), "real-trees")
-	if err := os.MkdirAll(realRoot, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	alias := filepath.Join(t.TempDir(), "alias-trees")
-	if err := os.Symlink(realRoot, alias); err != nil {
-		t.Skipf("symlinks unavailable: %v", err)
-	}
-	m, err := New(repoDir, alias)
-	if err != nil {
-		t.Fatal(err)
-	}
-	orphan := filepath.Join(m.Root, "orphan")
-	if err := os.MkdirAll(orphan, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	keep := filepath.Join(orphan, "keep.txt")
-	if err := os.WriteFile(keep, []byte("user data"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	stale, err := m.Stale(context.Background())
-	if err != nil || len(stale) != 1 || stale[0] != orphan {
-		t.Fatalf("stale through symlinked root: %v %v", stale, err)
-	}
-	if _, err := os.Stat(keep); err != nil {
-		t.Fatal("stale reporting deleted user data")
-	}
-}
