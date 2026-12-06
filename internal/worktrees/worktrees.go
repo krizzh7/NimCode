@@ -269,6 +269,10 @@ func (m *Manager) Prune(ctx context.Context) error {
 // Stale lists directories under the root that are not registered worktrees.
 // They are reported only; nothing is deleted.
 func (m *Manager) Stale(ctx context.Context) ([]string, error) {
+	// Serialize with Create/Remove: a worktree directory exists briefly before
+	// Git registers it, and must not be reported as stale in that window.
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	list, err := m.List(ctx)
 	if err != nil {
 		return nil, err
