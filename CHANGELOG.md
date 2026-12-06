@@ -1,5 +1,20 @@
 # Changelog
 
+## 4.0.0-dev (unreleased)
+
+- Multi-provider, multi-key registry with selection strategies, health,
+  failover classification, and per-key usage tracking.
+- Encrypted credential vault with key separation and Linux Secret Service
+  support; per-request key resolution.
+- Context portability, model switching with retention reports, and session
+  forking.
+- Collaboration coordinator with roles and bounded delegation.
+- Isolated Git worktrees with CLI and TUI management.
+- Integration plans with conflict detection, version-bound approvals, stale
+  rejection, rollback, and three-way merge.
+- Resource and cost accounting, native Anthropic and Gemini adapters, and a
+  project skill/plugin/MCP tool surface.
+
 ## 3.1.0-dev (unreleased)
 
 Release engineering: cross-platform builds (Linux, macOS, Windows on amd64 and

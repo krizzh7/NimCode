@@ -85,6 +85,9 @@ type Options struct {
 	MaxRetries   int
 	ExtraHeaders map[string]string
 	OnRetry      func()
+	// KeySource resolves the API key for each request, enabling multi-key
+	// selection and rotation. It must not return the key in errors.
+	KeySource func() (string, error)
 }
 
 // Client performs chat completions against an OpenAI-compatible endpoint.
@@ -98,6 +101,7 @@ type Client struct {
 	maxRetries   int
 	extraHeaders map[string]string
 	onRetry      func()
+	keySource    func() (string, error)
 	secrets      []string
 
 	mu            sync.Mutex
@@ -145,6 +149,7 @@ func New(opt Options) (*Client, error) {
 		maxRetries:    opt.MaxRetries,
 		extraHeaders:  opt.ExtraHeaders,
 		onRetry:       opt.OnRetry,
+		keySource:     opt.KeySource,
 		secrets:       secrets,
 		model:         opt.Model,
 		streamOptions: true,
@@ -196,7 +201,15 @@ func (c *Client) disableStructured() {
 // HTTP 429/5xx responses before any event is delivered. A stream that breaks
 // after the first byte is returned as an error and is not replayed.
 func (c *Client) Chat(ctx context.Context, req provider.Request) (provider.Stream, error) {
-	if c.requireKey && c.apiKey == "" {
+	key := c.apiKey
+	if c.keySource != nil {
+		resolved, err := c.keySource()
+		if err != nil {
+			return nil, err
+		}
+		key = resolved
+	}
+	if c.requireKey && key == "" {
 		env := c.keyEnv
 		if env == "" {
 			env = "the configured API key variable"
@@ -218,7 +231,7 @@ func (c *Client) Chat(ctx context.Context, req provider.Request) (provider.Strea
 	useStructured := req.ResponseFormat != nil && c.Capabilities().Structured
 	stripped := false
 	for pass := 0; pass < 4; pass++ {
-		body, contentType, err := c.post(ctx, model, req, useTools, useStreamOpts, useStructured)
+		body, contentType, err := c.post(ctx, model, req, useTools, useStreamOpts, useStructured, key)
 		if err != nil {
 			var api *APIError
 			if errors.As(err, &api) && api.Status == http.StatusBadRequest {
@@ -251,7 +264,7 @@ func (c *Client) Chat(ctx context.Context, req provider.Request) (provider.Strea
 	return nil, errors.New("provider request failed after capability fallbacks")
 }
 
-func (c *Client) post(ctx context.Context, model string, req provider.Request, useTools, useStreamOpts, useStructured bool) (io.ReadCloser, string, error) {
+func (c *Client) post(ctx context.Context, model string, req provider.Request, useTools, useStreamOpts, useStructured bool, key string) (io.ReadCloser, string, error) {
 	payload, err := c.payload(model, req, useTools, useStreamOpts, useStructured)
 	if err != nil {
 		return nil, "", err
@@ -266,8 +279,8 @@ func (c *Client) post(ctx context.Context, model string, req provider.Request, u
 		httpReq.Header.Set("Content-Type", "application/json")
 		httpReq.Header.Set("Accept", "text/event-stream, application/json")
 		httpReq.Header.Set("User-Agent", "NimCode/"+version.Version)
-		if c.apiKey != "" {
-			httpReq.Header.Set("Authorization", "Bearer "+c.apiKey)
+		if key != "" {
+			httpReq.Header.Set("Authorization", "Bearer "+key)
 		}
 		for k, v := range c.extraHeaders {
 			httpReq.Header.Set(k, v)

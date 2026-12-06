@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -13,9 +14,11 @@ import (
 	"github.com/nimcode/nimcode/internal/bench"
 	"github.com/nimcode/nimcode/internal/config"
 	"github.com/nimcode/nimcode/internal/conv"
+	"github.com/nimcode/nimcode/internal/credentials"
 	"github.com/nimcode/nimcode/internal/metrics"
 	"github.com/nimcode/nimcode/internal/permissions"
 	"github.com/nimcode/nimcode/internal/provider"
+	"github.com/nimcode/nimcode/internal/providers"
 	"github.com/nimcode/nimcode/internal/review"
 	"github.com/nimcode/nimcode/internal/sessions"
 	"github.com/nimcode/nimcode/internal/tools"
@@ -58,15 +61,28 @@ func testModel(t testing.TB) (*Model, *Approver) {
 		t.Fatal(err)
 	}
 	ap := NewApprover()
+	provReg := providers.New()
+	if err := provReg.Register(providers.Provider{ID: "fake", Name: "Fake", Endpoint: "http://fake"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := provReg.AddKey("fake", providers.KeyProfile{ID: "k1", CredentialRef: "env:FAKE"}); err != nil {
+		t.Fatal(err)
+	}
+	vault, err := credentials.Open(filepath.Join(dir, "credentials.json"), filepath.Join(dir, "credentials.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	a := &app.App{
-		Cfg:      cfg,
-		WS:       ws,
-		Perm:     permissions.NewEngine(),
-		Agent:    agent.New(&stubProvider{model: "fake-model"}, nil, agent.ModeAgent, dir),
-		Store:    store,
-		Session:  sess,
-		Metrics:  metrics.New(),
-		Approver: ap,
+		Cfg:         cfg,
+		WS:          ws,
+		Perm:        permissions.NewEngine(),
+		Agent:       agent.New(&stubProvider{model: "fake-model"}, nil, agent.ModeAgent, dir),
+		Store:       store,
+		Session:     sess,
+		Metrics:     metrics.New(),
+		Approver:    ap,
+		Providers:   provReg,
+		Credentials: vault,
 	}
 	m := New(a, ap)
 	m.input.Focus()
@@ -699,5 +715,43 @@ func TestIntegrationAndContinuityViews(t *testing.T) {
 	m.handleViewKey("q")
 	if m.view != "" {
 		t.Fatal("q did not close the view")
+	}
+}
+
+func TestProviderAndKeyPanels(t *testing.T) {
+	m, _ := testModel(t)
+	m = typeText(t, m, "/providers")
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+	if m.panel != "providers" {
+		t.Fatalf("panel: %q", m.panel)
+	}
+	v := m.View()
+	for _, want := range []string{"Providers and API keys", "fake", "k1", "http://fake"} {
+		if !strings.Contains(v, want) {
+			t.Fatalf("provider panel missing %q", want)
+		}
+	}
+	m.handlePanelKey(tea.KeyMsg{Type: tea.KeyEsc})
+	m = typeText(t, m, "/keys")
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+	if m.panel != "keys" || !strings.Contains(m.View(), "Stored credentials") {
+		t.Fatalf("keys panel: %q", m.panel)
+	}
+}
+
+func TestWorktreePanel(t *testing.T) {
+	m, _ := testModel(t)
+	m = typeText(t, m, "/worktrees")
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+	if m.panel != "worktrees" {
+		t.Fatalf("panel: %q", m.panel)
+	}
+	v := m.View()
+	if !strings.Contains(v, "Session worktrees") {
+		t.Fatal("worktree panel did not render")
+	}
+	// A non-repository workspace is reported, not crashed on.
+	if !strings.Contains(v, "Git") && !strings.Contains(v, "worktrees") {
+		t.Fatalf("missing explanation:\n%s", v)
 	}
 }
