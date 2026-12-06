@@ -72,42 +72,61 @@ func Authorize(ctx context.Context, meta *AuthServerMetadata, opts AuthorizeOpti
 	}
 
 	results := make(chan callbackResult, 1)
-	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/callback" {
-			http.NotFound(w, r)
-			return
+	respond := func(w http.ResponseWriter, status int, text string) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(status)
+		fmt.Fprintln(w, text)
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
 		}
-		q := r.URL.Query()
-		if q.Get("state") != state {
-			http.Error(w, "state mismatch", http.StatusBadRequest)
-			select {
-			case results <- callbackResult{err: fmt.Errorf("authorization state mismatch")}:
-			default:
-			}
-			return
-		}
-		if e := q.Get("error"); e != "" {
-			desc := q.Get("error_description")
-			http.Error(w, "authorization failed: "+e, http.StatusBadRequest)
-			select {
-			case results <- callbackResult{err: fmt.Errorf("authorization failed: %s %s", e, desc)}:
-			default:
-			}
-			return
-		}
-		code := q.Get("code")
-		if code == "" {
-			http.Error(w, "missing code", http.StatusBadRequest)
-			return
-		}
-		fmt.Fprint(w, "NimCode authorization complete. You can close this window.\n")
+	}
+	finish := func(w http.ResponseWriter, status int, text string, res callbackResult) {
+		respond(w, status, text)
 		select {
-		case results <- callbackResult{code: code}:
+		case results <- res:
 		default:
 		}
-	})}
+	}
+	srv := &http.Server{
+		ReadHeaderTimeout: 5 * time.Second,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/callback" {
+				respond(w, http.StatusNotFound, "not found")
+				return
+			}
+			q := r.URL.Query()
+			if q.Get("state") != state {
+				finish(w, http.StatusBadRequest, "authorization rejected: state mismatch",
+					callbackResult{err: fmt.Errorf("authorization state mismatch")})
+				return
+			}
+			if e := q.Get("error"); e != "" {
+				desc := q.Get("error_description")
+				finish(w, http.StatusBadRequest, "authorization failed: "+e,
+					callbackResult{err: fmt.Errorf("authorization failed: %s %s", e, desc)})
+				return
+			}
+			code := q.Get("code")
+			if code == "" {
+				finish(w, http.StatusBadRequest, "authorization rejected: missing code",
+					callbackResult{err: fmt.Errorf("authorization callback is missing a code")})
+				return
+			}
+			respond(w, http.StatusOK, "NimCode authorization complete. You can close this window.")
+			select {
+			case results <- callbackResult{code: code}:
+			default:
+			}
+		}),
+	}
 	go func() { _ = srv.Serve(listener) }()
-	defer srv.Close()
+	// Shutdown (not Close) lets an in-flight callback response flush before
+	// the listener and connections are torn down.
+	defer func() {
+		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer shutdownCancel()
+		_ = srv.Shutdown(shutdownCtx)
+	}()
 
 	opts.OnURL(authURL)
 	timeout := time.NewTimer(opts.Timeout)

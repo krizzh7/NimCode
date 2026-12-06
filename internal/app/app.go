@@ -14,8 +14,10 @@ import (
 	"github.com/nimcode/nimcode/internal/agent"
 	"github.com/nimcode/nimcode/internal/config"
 	ctxpkg "github.com/nimcode/nimcode/internal/context"
+	"github.com/nimcode/nimcode/internal/continuity"
 	"github.com/nimcode/nimcode/internal/conv"
 	"github.com/nimcode/nimcode/internal/gitx"
+	"github.com/nimcode/nimcode/internal/integration"
 	"github.com/nimcode/nimcode/internal/memory"
 	"github.com/nimcode/nimcode/internal/metrics"
 	"github.com/nimcode/nimcode/internal/orchestra"
@@ -35,37 +37,40 @@ import (
 
 // App is one running NimCode session.
 type App struct {
-	Cfg        *config.Config
-	Provider   provider.Provider
-	WS         *workspace.Workspace
-	Perm       *permissions.Engine
-	Exec       *tools.Executor
-	Agent      *agent.Agent
-	Store      *sessions.Store
-	Metrics    *metrics.Metrics
-	Context    *ctxpkg.Manager
-	Index      *ctxpkg.Index
-	IndexErr   error
-	Git        *gitx.Repo
-	Session    *sessions.Session
-	Approver   permissions.Approver
-	Recovery   *recovery.Engine
-	Team       *orchestra.Orchestrator
-	mcpServers []mcpServer
-	Memory     *memory.Store
-	Skills     *skills.Set
-	Plugins    *plugins.Set
+	Cfg         *config.Config
+	Provider    provider.Provider
+	WS          *workspace.Workspace
+	Perm        *permissions.Engine
+	Exec        *tools.Executor
+	Agent       *agent.Agent
+	Store       *sessions.Store
+	Metrics     *metrics.Metrics
+	Context     *ctxpkg.Manager
+	Index       *ctxpkg.Index
+	IndexErr    error
+	Git         *gitx.Repo
+	Session     *sessions.Session
+	Approver    permissions.Approver
+	Recovery    *recovery.Engine
+	Team        *orchestra.Orchestrator
+	mcpServers  []mcpServer
+	Memory      *memory.Store
+	Skills      *skills.Set
+	Plugins     *plugins.Set
+	Integration *integration.Store
+	Continuity  *continuity.Store
 
-	mu          sync.Mutex
-	idxMu       sync.RWMutex
-	recoveryMu  sync.Mutex
-	lastTask    *recovery.Task
-	lastPlan    *recovery.Plan
-	activeSkill string
-	saved       int
-	lastInput   int
-	lastOutput  int
-	closed      bool
+	mu           sync.Mutex
+	idxMu        sync.RWMutex
+	recoveryMu   sync.Mutex
+	lastTask     *recovery.Task
+	lastPlan     *recovery.Plan
+	activeSkill  string
+	currentGroup string
+	saved        int
+	lastInput    int
+	lastOutput   int
+	closed       bool
 }
 
 // New builds the runtime. Indexing failures are recorded but do not prevent
@@ -175,6 +180,21 @@ func New(ctx context.Context, cfg *config.Config, approver permissions.Approver)
 		return nil, fmt.Errorf("open project memory: %w", err)
 	}
 	a.Memory = mem
+	integ, err := integration.Open(cfg.DBPath())
+	if err != nil {
+		mem.Close()
+		store.Close()
+		return nil, fmt.Errorf("open integration store: %w", err)
+	}
+	a.Integration = integ
+	cont, err := continuity.Open(cfg.DBPath())
+	if err != nil {
+		integ.Close()
+		mem.Close()
+		store.Close()
+		return nil, fmt.Errorf("open continuity store: %w", err)
+	}
+	a.Continuity = cont
 	sess, err := store.Create(ctx, sessions.Session{
 		Workspace: ws.Root,
 		Provider:  cfg.Provider,
@@ -297,7 +317,16 @@ func (a *App) Send(ctx context.Context, prompt string, em func(agent.Event)) err
 	if skillPrompt := a.takeSkillPrompt(); skillPrompt != "" {
 		runPrompt = skillPrompt + "\n\nUser request:\n" + prompt
 	}
+	if peerContext := a.integrationContext(ctx); peerContext != "" {
+		runPrompt = peerContext + "\n\n" + runPrompt
+	}
+	a.saveCheckpoint(ctx, prompt, "Running", "await the model response", continuity.TrustAgentProposed, em)
 	err := a.Agent.Run(ctx, runPrompt, wrapped)
+	finalState, finalNext := "Completed", "review the result"
+	if err != nil {
+		finalState, finalNext = "Failed", "inspect the failure; use /recover or retry"
+	}
+	a.saveCheckpoint(ctx, prompt, finalState, finalNext, continuity.TrustAgentProposed, em)
 	if task != nil {
 		if err != nil {
 			plan, perr := task.Finish(false)
@@ -965,12 +994,21 @@ func (a *App) Close() error {
 	}
 	a.closed = true
 	a.closeMCPServers()
+	if a.Integration != nil && a.Session != nil {
+		_, _ = a.Integration.ReleaseAll(context.Background(), a.Session.ID)
+	}
 	if a.Session != nil && a.Store != nil {
 		a.Session.Status = "closed"
 		_ = a.Store.Update(context.Background(), a.Session)
 	}
 	if a.Store != nil {
 		err := a.Store.Close()
+		if a.Integration != nil {
+			_ = a.Integration.Close()
+		}
+		if a.Continuity != nil {
+			_ = a.Continuity.Close()
+		}
 		if a.Memory != nil {
 			_ = a.Memory.Close()
 		}

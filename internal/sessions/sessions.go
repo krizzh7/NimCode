@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,6 +26,8 @@ import (
 // Session is one persisted conversation.
 type Session struct {
 	ID           string
+	Alias        string
+	Role         string
 	Workspace    string
 	Provider     string
 	Model        string
@@ -101,6 +104,8 @@ func (s *Store) migrate(ctx context.Context) error {
 	_, err := s.db.ExecContext(ctx, `
 CREATE TABLE IF NOT EXISTS sessions (
   id            TEXT PRIMARY KEY,
+  alias         TEXT NOT NULL DEFAULT '',
+  role          TEXT NOT NULL DEFAULT '',
   workspace     TEXT NOT NULL,
   provider      TEXT NOT NULL,
   model         TEXT NOT NULL,
@@ -124,8 +129,182 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, seq);
 CREATE INDEX IF NOT EXISTS idx_sessions_updated ON sessions(updated_at DESC);
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `)
+	if err != nil {
+		return err
+	}
+	if err := s.ensureColumn(ctx, "sessions", "alias", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := s.ensureColumn(ctx, "sessions", "role", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := s.backfillAliases(ctx); err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_alias ON sessions(alias) WHERE alias != ''`)
 	return err
+}
+
+// ensureColumn adds a column when an older database lacks it.
+func (s *Store) ensureColumn(ctx context.Context, table, column, ddl string) error {
+	rows, err := s.db.QueryContext(ctx, "PRAGMA table_info("+table+")")
+	if err != nil {
+		return err
+	}
+	found := false
+	for rows.Next() {
+		var cid, notnull, pk int
+		var name, typ string
+		var dflt any
+		if err := rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk); err != nil {
+			rows.Close()
+			return err
+		}
+		if name == column {
+			found = true
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if found {
+		return nil
+	}
+	_, err = s.db.ExecContext(ctx, "ALTER TABLE "+table+" ADD COLUMN "+column+" "+ddl)
+	return err
+}
+
+// backfillAliases gives every legacy session a unique alias.
+func (s *Store) backfillAliases(ctx context.Context) error {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, alias FROM sessions ORDER BY created_at`)
+	if err != nil {
+		return err
+	}
+	used := map[string]bool{}
+	var missing []string
+	for rows.Next() {
+		var id, alias string
+		if err := rows.Scan(&id, &alias); err != nil {
+			rows.Close()
+			return err
+		}
+		if alias == "" {
+			missing = append(missing, id)
+		} else {
+			used[alias] = true
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, id := range missing {
+		alias := freeAlias(used)
+		used[alias] = true
+		if _, err := s.db.ExecContext(ctx, `UPDATE sessions SET alias=? WHERE id=?`, alias, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// freeAlias returns the first unused session-N alias.
+func freeAlias(used map[string]bool) string {
+	for n := 1; ; n++ {
+		alias := fmt.Sprintf("session-%d", n)
+		if !used[alias] {
+			return alias
+		}
+	}
+}
+
+// nextAlias returns a monotonically increasing alias. The sequence is
+// persisted, so a deleted session's alias is never reused.
+func (s *Store) nextAlias(ctx context.Context) (string, error) {
+	seq := 0
+	var raw string
+	err := s.db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key='alias_seq'`).Scan(&raw)
+	switch {
+	case err == nil:
+		seq, _ = strconv.Atoi(raw)
+	case errors.Is(err, sql.ErrNoRows):
+		rows, qerr := s.db.QueryContext(ctx, `SELECT alias FROM sessions WHERE alias != ''`)
+		if qerr != nil {
+			return "", qerr
+		}
+		for rows.Next() {
+			var alias string
+			if serr := rows.Scan(&alias); serr != nil {
+				rows.Close()
+				return "", serr
+			}
+			if n, aerr := strconv.Atoi(strings.TrimPrefix(alias, "session-")); strings.HasPrefix(alias, "session-") && aerr == nil && n > seq {
+				seq = n
+			}
+		}
+		rows.Close()
+		if rerr := rows.Err(); rerr != nil {
+			return "", rerr
+		}
+	default:
+		return "", err
+	}
+	seq++
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES('alias_seq',?)
+ON CONFLICT(key) DO UPDATE SET value=excluded.value`, strconv.Itoa(seq)); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("session-%d", seq), nil
+}
+
+// Rename changes a session alias without changing its internal ID.
+func (s *Store) Rename(ctx context.Context, idOrAlias, newAlias string) error {
+	newAlias = strings.TrimSpace(newAlias)
+	if newAlias == "" || strings.ContainsAny(newAlias, " \t\n") {
+		return fmt.Errorf("invalid alias %q", newAlias)
+	}
+	sess, err := s.find(ctx, idOrAlias)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `UPDATE sessions SET alias=?, updated_at=? WHERE id=?`, newAlias, ts(time.Now().UTC()), sess.ID)
+	if err != nil && strings.Contains(err.Error(), "UNIQUE") {
+		return fmt.Errorf("alias %q is already in use", newAlias)
+	}
+	return err
+}
+
+// SetRole records a session's role label.
+func (s *Store) SetRole(ctx context.Context, idOrAlias, role string) error {
+	sess, err := s.find(ctx, idOrAlias)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `UPDATE sessions SET role=?, updated_at=? WHERE id=?`, strings.TrimSpace(role), ts(time.Now().UTC()), sess.ID)
+	return err
+}
+
+// SetStatus records a session's status.
+func (s *Store) SetStatus(ctx context.Context, idOrAlias, status string) error {
+	sess, err := s.find(ctx, idOrAlias)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `UPDATE sessions SET status=?, updated_at=? WHERE id=?`, status, ts(time.Now().UTC()), sess.ID)
+	return err
+}
+
+// Find resolves a session by internal ID or alias.
+func (s *Store) Find(ctx context.Context, idOrAlias string) (*Session, error) {
+	return s.find(ctx, idOrAlias)
+}
+
+func (s *Store) find(ctx context.Context, idOrAlias string) (*Session, error) {
+	row := s.db.QueryRowContext(ctx, `SELECT id, alias, role, workspace, provider, model, title, status, input_tokens, output_tokens, created_at, updated_at FROM sessions WHERE id=? OR alias=? LIMIT 1`, idOrAlias, idOrAlias)
+	return scanSession(row)
 }
 
 // Close closes the database.
@@ -155,10 +334,17 @@ func (s *Store) Create(ctx context.Context, sess Session) (*Session, error) {
 	if sess.Status == "" {
 		sess.Status = "active"
 	}
+	if sess.Alias == "" {
+		alias, err := s.nextAlias(ctx)
+		if err != nil {
+			return nil, err
+		}
+		sess.Alias = alias
+	}
 	_, err := s.db.ExecContext(ctx, `INSERT INTO sessions
-(id, workspace, provider, model, title, status, input_tokens, output_tokens, created_at, updated_at)
-VALUES (?,?,?,?,?,?,?,?,?,?)`,
-		sess.ID, sess.Workspace, sess.Provider, sess.Model, sess.Title, sess.Status,
+(id, alias, role, workspace, provider, model, title, status, input_tokens, output_tokens, created_at, updated_at)
+VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+		sess.ID, sess.Alias, sess.Role, sess.Workspace, sess.Provider, sess.Model, sess.Title, sess.Status,
 		sess.InputTokens, sess.OutputTokens, ts(sess.CreatedAt), ts(sess.UpdatedAt))
 	if err != nil {
 		return nil, err
@@ -273,7 +459,7 @@ FROM messages WHERE session_id=? ORDER BY seq`, sessionID)
 
 // Get loads session metadata.
 func (s *Store) Get(ctx context.Context, id string) (*Session, error) {
-	row := s.db.QueryRowContext(ctx, `SELECT id, workspace, provider, model, title, status, input_tokens, output_tokens, created_at, updated_at FROM sessions WHERE id=?`, id)
+	row := s.db.QueryRowContext(ctx, `SELECT id, alias, role, workspace, provider, model, title, status, input_tokens, output_tokens, created_at, updated_at FROM sessions WHERE id=?`, id)
 	return scanSession(row)
 }
 
@@ -295,7 +481,7 @@ func (s *Store) List(ctx context.Context, limit int) ([]Session, error) {
 	if limit <= 0 {
 		limit = 20
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id, workspace, provider, model, title, status, input_tokens, output_tokens, created_at, updated_at
+	rows, err := s.db.QueryContext(ctx, `SELECT id, alias, role, workspace, provider, model, title, status, input_tokens, output_tokens, created_at, updated_at
 FROM sessions ORDER BY updated_at DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
@@ -320,7 +506,7 @@ func (s *Store) Search(ctx context.Context, query string, limit int) ([]Session,
 	}
 	like := "%" + query + "%"
 	rows, err := s.db.QueryContext(ctx, `
-SELECT DISTINCT s.id, s.workspace, s.provider, s.model, s.title, s.status, s.input_tokens, s.output_tokens, s.created_at, s.updated_at
+SELECT DISTINCT s.id, s.alias, s.role, s.workspace, s.provider, s.model, s.title, s.status, s.input_tokens, s.output_tokens, s.created_at, s.updated_at
 FROM sessions s LEFT JOIN messages m ON m.session_id = s.id
 WHERE s.title LIKE ? OR s.workspace LIKE ? OR s.model LIKE ? OR m.content LIKE ?
 ORDER BY s.updated_at DESC LIMIT ?`, like, like, like, like, limit)
@@ -399,7 +585,7 @@ type scanner interface {
 func scanSession(row scanner) (*Session, error) {
 	var sess Session
 	var created, updated string
-	if err := row.Scan(&sess.ID, &sess.Workspace, &sess.Provider, &sess.Model, &sess.Title,
+	if err := row.Scan(&sess.ID, &sess.Alias, &sess.Role, &sess.Workspace, &sess.Provider, &sess.Model, &sess.Title,
 		&sess.Status, &sess.InputTokens, &sess.OutputTokens, &created, &updated); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, errors.New("session not found")
