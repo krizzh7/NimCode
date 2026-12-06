@@ -62,7 +62,7 @@ type App struct {
 	Integration *integration.Store
 	Continuity  *continuity.Store
 	Providers   *providers.Registry
-	Credentials *credentials.Vault
+	Credentials credentials.SecretStore
 
 	mu           sync.Mutex
 	idxMu        sync.RWMutex
@@ -127,7 +127,10 @@ func New(ctx context.Context, cfg *config.Config, approver permissions.Approver)
 		},
 	}
 
-	vault, err := credentials.Open(filepath.Join(cfg.DataDir(), "credentials.json"), filepath.Join(cfg.DataDir(), "credentials.key"))
+	vault, _, err := credentials.OpenPreferred(
+		filepath.Join(cfg.DataDir(), "credentials.json"),
+		filepath.Join(cfg.DataDir(), "credentials.key"),
+		filepath.Join(cfg.DataDir(), "credentials.index"))
 	if err != nil {
 		return nil, fmt.Errorf("open credential vault: %w", err)
 	}
