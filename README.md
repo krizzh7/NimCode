@@ -380,6 +380,12 @@ are preserved. Full walkthrough: [docs/first-install.md](docs/first-install.md).
 | Changelog | [CHANGELOG.md](CHANGELOG.md) |
 | Sharing & licensing | [docs/sharing-nimcode.md](docs/sharing-nimcode.md) · [docs/licensing.md](docs/licensing.md) |
 | Support | [SUPPORT.md](SUPPORT.md) |
+| Context & continuity | [docs/context-continuity.md](docs/context-continuity.md) · [docs/session-memory.md](docs/session-memory.md) |
+| Compaction | [docs/context-compaction.md](docs/context-compaction.md) |
+| Session management | [docs/session-management.md](docs/session-management.md) |
+| Session integration | [docs/session-integration.md](docs/session-integration.md) · [docs/shared-workspace.md](docs/shared-workspace.md) |
+| Multi-agent workflows | [docs/multi-agent-workflows.md](docs/multi-agent-workflows.md) |
+| Integration report | [docs/session-integration-implementation-report.md](docs/session-integration-implementation-report.md) |
 
 ---
 

@@ -674,3 +674,30 @@ func TestUpdateNotice(t *testing.T) {
 		t.Fatal("notice shown when no update is available")
 	}
 }
+
+func TestIntegrationAndContinuityViews(t *testing.T) {
+	m, _ := testModel(t)
+	m.openContinuityView()
+	if m.view != "continuity" {
+		t.Fatalf("view: %q", m.view)
+	}
+	if !strings.Contains(m.View(), "Context & Continuity") {
+		t.Fatal("continuity view did not render")
+	}
+	m.handleViewKey("esc")
+	if m.view != "" {
+		t.Fatal("esc did not close the view")
+	}
+	m.openIntegrationView()
+	if m.view != "integration" || !strings.Contains(m.View(), "Integration") {
+		t.Fatalf("integration view: %q", m.view)
+	}
+	m.handleViewKey("j")
+	if m.viewOffset < 0 {
+		t.Fatal("negative offset")
+	}
+	m.handleViewKey("q")
+	if m.view != "" {
+		t.Fatal("q did not close the view")
+	}
+}
