@@ -27,6 +27,7 @@ import (
 	"github.com/nimcode/nimcode/internal/sessions"
 	"github.com/nimcode/nimcode/internal/tui"
 	"github.com/nimcode/nimcode/internal/version"
+	"github.com/nimcode/nimcode/internal/worktrees"
 	"github.com/spf13/cobra"
 )
 
@@ -84,7 +85,7 @@ func newRoot() *cobra.Command {
 	pf.StringVar(&fl.logLevel, "log-level", "", "log level: debug, info, warn, error")
 	pf.IntVar(&fl.maxSteps, "max-steps", 0, "maximum agent steps per task")
 
-	root.AddCommand(newRun(), newTeam(), newReviewCmd(), newVerifyCmd(), newMemoryCmd(), newBenchmarkCmd(), newCompareCmd(), newDepsCmd(), newProviderCmd(), newKeysCmd(), newInit(), newConfigCmd(), newDoctor(), newSessions(), newVersion())
+	root.AddCommand(newRun(), newTeam(), newReviewCmd(), newVerifyCmd(), newMemoryCmd(), newBenchmarkCmd(), newCompareCmd(), newDepsCmd(), newProviderCmd(), newKeysCmd(), newWorktreeCmd(), newInit(), newConfigCmd(), newDoctor(), newSessions(), newVersion())
 	return root
 }
 
@@ -648,6 +649,118 @@ func orNone(s string) string {
 		return "(none)"
 	}
 	return s
+}
+
+func newWorktreeCmd() *cobra.Command {
+	cmd := &cobra.Command{Use: "worktree", Short: "Manage isolated session worktrees"}
+	manager := func(c *cobra.Command) (*worktrees.Manager, error) {
+		cfg, err := resolveConfig(c)
+		if err != nil {
+			return nil, err
+		}
+		return worktrees.New(cfg.Workspace, filepath.Join(cfg.DataDir(), "worktrees"))
+	}
+	list := &cobra.Command{
+		Use: "list", Short: "List managed worktrees",
+		RunE: func(c *cobra.Command, args []string) error {
+			m, err := manager(c)
+			if err != nil {
+				return err
+			}
+			items, err := m.List(context.Background())
+			if err != nil {
+				return err
+			}
+			if len(items) == 0 {
+				fmt.Fprintln(c.OutOrStdout(), "no managed worktrees")
+				return nil
+			}
+			for _, wt := range items {
+				fmt.Fprintf(c.OutOrStdout(), "%-16s %-28s %s\n", wt.SessionID, wt.Branch, wt.Path)
+			}
+			return nil
+		},
+	}
+	create := &cobra.Command{
+		Use: "create <session> [base]", Short: "Create an isolated worktree",
+		Args: cobra.RangeArgs(1, 2),
+		RunE: func(c *cobra.Command, args []string) error {
+			m, err := manager(c)
+			if err != nil {
+				return err
+			}
+			base := "HEAD"
+			if len(args) > 1 {
+				base = args[1]
+			}
+			wt, err := m.Create(context.Background(), args[0], base)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(c.OutOrStdout(), "created %s on %s at %s\n", wt.SessionID, wt.Branch, wt.Path)
+			return nil
+		},
+	}
+	status := &cobra.Command{
+		Use: "status <session>", Short: "Show changes and commits",
+		Args: cobra.ExactArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			m, err := manager(c)
+			if err != nil {
+				return err
+			}
+			ctx := context.Background()
+			dirty, files, err := m.Status(ctx, args[0])
+			if err != nil {
+				return err
+			}
+			commits, _ := m.Commits(ctx, args[0], 5)
+			fmt.Fprintf(c.OutOrStdout(), "dirty: %v (%d file(s))\n", dirty, len(files))
+			for _, f := range files {
+				fmt.Fprintln(c.OutOrStdout(), "  "+f)
+			}
+			if commits != "" {
+				fmt.Fprintln(c.OutOrStdout(), "recent commits:\n"+commits)
+			}
+			return nil
+		},
+	}
+	var force bool
+	remove := &cobra.Command{
+		Use: "remove <session>", Short: "Remove a worktree (branch is kept)",
+		Args: cobra.ExactArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			m, err := manager(c)
+			if err != nil {
+				return err
+			}
+			if err := m.Remove(context.Background(), args[0], force); err != nil {
+				return err
+			}
+			fmt.Fprintf(c.OutOrStdout(), "removed worktree for %s\n", args[0])
+			return nil
+		},
+	}
+	remove.Flags().BoolVar(&force, "force", false, "remove even with uncommitted changes (explicit approval)")
+	stale := &cobra.Command{
+		Use: "stale", Short: "List unregistered worktree directories (never deleted)",
+		RunE: func(c *cobra.Command, args []string) error {
+			m, err := manager(c)
+			if err != nil {
+				return err
+			}
+			items, err := m.Stale(context.Background())
+			if err != nil {
+				return err
+			}
+			for _, p := range items {
+				fmt.Fprintln(c.OutOrStdout(), p)
+			}
+			return nil
+		},
+	}
+	cmd.AddCommand(list, create, status, remove, stale)
+	return cmd
 }
 
 func newInit() *cobra.Command {
