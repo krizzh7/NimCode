@@ -125,7 +125,15 @@ CREATE TABLE IF NOT EXISTS file_activity (
   id TEXT PRIMARY KEY, group_id TEXT NOT NULL, session_id TEXT NOT NULL,
   path TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL);
-CREATE INDEX IF NOT EXISTS idx_file_activity ON file_activity(group_id, created_at);`)
+CREATE INDEX IF NOT EXISTS idx_file_activity ON file_activity(group_id, created_at);
+CREATE TABLE IF NOT EXISTS integration_plans (
+  id TEXT PRIMARY KEY, group_id TEXT NOT NULL REFERENCES integration_groups(id) ON DELETE CASCADE,
+  target_branch TEXT NOT NULL DEFAULT '', status TEXT NOT NULL, version INTEGER NOT NULL,
+  payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS integration_approvals (
+  id TEXT PRIMARY KEY, plan_id TEXT NOT NULL, plan_version INTEGER NOT NULL,
+  approved_at TEXT NOT NULL, approved_by TEXT NOT NULL DEFAULT '',
+  outcome TEXT NOT NULL DEFAULT '');`)
 	if err != nil {
 		db.Close()
 		return nil, err
