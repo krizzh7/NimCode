@@ -104,26 +104,6 @@ func versionString() string { return version.Version }
 
 func commandNames() []string { return commands.Names() }
 
-// commandHint lists matching commands for the composer footer. It is derived
-// from the same registry that executes commands.
-func (m *Model) commandHint() string {
-	raw := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(m.input.Value()), "/"))
-	name := strings.ToLower(strings.SplitN(raw, " ", 2)[0])
-	var matches []string
-	for _, spec := range commands.Specs {
-		if name == "" || strings.HasPrefix(spec.Name, name) {
-			matches = append(matches, "/"+spec.Name)
-			if len(matches) == 7 {
-				break
-			}
-		}
-	}
-	if len(matches) == 0 {
-		return "no matching command · tab completes · esc clears"
-	}
-	return strings.Join(matches, "  ") + "   · tab completes"
-}
-
 // tailArgs returns args without the first element, safely for empty input.
 func tailArgs(args []string) []string {
 	if len(args) < 2 {

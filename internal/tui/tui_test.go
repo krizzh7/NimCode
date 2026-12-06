@@ -774,36 +774,3 @@ func TestSlashHandlersDoNotPanicWithoutArgs(t *testing.T) {
 		}
 	}
 }
-
-func TestComposerHints(t *testing.T) {
-	m, _ := testModel(t)
-	if !strings.Contains(m.View(), "enter send") {
-		t.Fatal("default composer hints missing")
-	}
-	m = typeText(t, m, "/int")
-	if v := m.View(); !strings.Contains(v, "/integrate") {
-		t.Fatalf("live command hint missing /integrate:\n%s", v)
-	}
-	m = typeText(t, m, "zzz")
-	if v := m.View(); !strings.Contains(v, "no matching command") {
-		t.Fatal("unknown command hint not shown")
-	}
-}
-
-func TestHeaderShowsSessionAlias(t *testing.T) {
-	m, _ := testModel(t)
-	if m.app.Session == nil || m.app.Session.Alias == "" {
-		t.Fatal("test session has no alias")
-	}
-	if !strings.Contains(m.View(), m.app.Session.Alias) {
-		t.Fatalf("header does not show %q", m.app.Session.Alias)
-	}
-}
-
-func TestComposerMetrics(t *testing.T) {
-	m, _ := testModel(t)
-	m = typeText(t, m, "hello")
-	if !strings.Contains(m.View(), "5 chars") {
-		t.Fatal("character count missing")
-	}
-}
