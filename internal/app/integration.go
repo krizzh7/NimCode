@@ -83,7 +83,61 @@ func (a *App) LeaveIntegrationSession(ctx context.Context) error {
 	if a.Session == nil {
 		return fmt.Errorf("no active session")
 	}
-	return a.Integration.Leave(ctx, g.ID, a.Session.ID)
+	if err := a.Integration.Leave(ctx, g.ID, a.Session.ID); err != nil {
+		return err
+	}
+	_, err = a.Integration.ReleaseAll(ctx, a.Session.ID)
+	return err
+}
+
+// ReserveIntegrationFile claims a workspace file for the active session.
+func (a *App) ReserveIntegrationFile(ctx context.Context, filePath string) (*integration.Reservation, error) {
+	g, err := a.CurrentIntegrationGroup(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if a.Session == nil {
+		return nil, fmt.Errorf("no active session")
+	}
+	r, err := a.Integration.Reserve(ctx, g.ID, a.Session.ID, filePath, integration.DefaultReservationTTL)
+	if err != nil {
+		return nil, err
+	}
+	_ = a.Integration.RecordActivity(ctx, g.ID, a.Session.ID, r.Path, "reserve", "")
+	return r, nil
+}
+
+// ReleaseIntegrationFile releases the active session's claim.
+func (a *App) ReleaseIntegrationFile(ctx context.Context, filePath string) error {
+	g, err := a.CurrentIntegrationGroup(ctx)
+	if err != nil {
+		return err
+	}
+	if a.Session == nil {
+		return fmt.Errorf("no active session")
+	}
+	if err := a.Integration.Release(ctx, g.ID, a.Session.ID, filePath); err != nil {
+		return err
+	}
+	return a.Integration.RecordActivity(ctx, g.ID, a.Session.ID, filePath, "release", "")
+}
+
+// IntegrationReservations lists live file reservations.
+func (a *App) IntegrationReservations(ctx context.Context) ([]integration.Reservation, error) {
+	g, err := a.CurrentIntegrationGroup(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return a.Integration.Reservations(ctx, g.ID)
+}
+
+// IntegrationActivity lists shared file activity.
+func (a *App) IntegrationActivity(ctx context.Context, limit int) ([]integration.Activity, error) {
+	g, err := a.CurrentIntegrationGroup(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return a.Integration.Activity(ctx, g.ID, limit)
 }
 
 // IntegrationMembers lists the current group's members.

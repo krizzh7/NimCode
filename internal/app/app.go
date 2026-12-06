@@ -975,6 +975,9 @@ func (a *App) Close() error {
 	}
 	a.closed = true
 	a.closeMCPServers()
+	if a.Integration != nil && a.Session != nil {
+		_, _ = a.Integration.ReleaseAll(context.Background(), a.Session.ID)
+	}
 	if a.Session != nil && a.Store != nil {
 		a.Session.Status = "closed"
 		_ = a.Store.Update(context.Background(), a.Session)

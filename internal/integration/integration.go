@@ -116,7 +116,16 @@ CREATE TABLE IF NOT EXISTS integration_tasks (
   status TEXT NOT NULL DEFAULT 'Pending', depends_on TEXT NOT NULL DEFAULT '[]',
   priority INTEGER NOT NULL DEFAULT 0, report TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
-CREATE INDEX IF NOT EXISTS idx_integration_tasks ON integration_tasks(group_id, status);`)
+CREATE INDEX IF NOT EXISTS idx_integration_tasks ON integration_tasks(group_id, status);
+CREATE TABLE IF NOT EXISTS file_reservations (
+  group_id TEXT NOT NULL, path TEXT NOT NULL, session_id TEXT NOT NULL,
+  acquired_at TEXT NOT NULL, expires_at INTEGER NOT NULL,
+  content_hash TEXT NOT NULL DEFAULT '', PRIMARY KEY (group_id, path));
+CREATE TABLE IF NOT EXISTS file_activity (
+  id TEXT PRIMARY KEY, group_id TEXT NOT NULL, session_id TEXT NOT NULL,
+  path TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_file_activity ON file_activity(group_id, created_at);`)
 	if err != nil {
 		db.Close()
 		return nil, err

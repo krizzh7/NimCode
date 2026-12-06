@@ -1329,8 +1329,50 @@ func (m *Model) runIntegrate(args []string) {
 			fmt.Fprintf(&b, "  %s → %s [%s] %s\n", msg.From, to, msg.Kind, truncate(msg.Content, 100))
 		}
 		m.notice(strings.TrimRight(b.String(), "\n"))
+	case "reserve":
+		if len(rest) < 1 {
+			m.errored("usage: /integrate reserve <path>")
+			return
+		}
+		r, err := m.app.ReserveIntegrationFile(ctx, rest[0])
+		if err != nil {
+			m.errored(err.Error())
+		} else {
+			m.notice(fmt.Sprintf("reserved %s until %s", r.Path, r.ExpiresAt.Local().Format("15:04:05")))
+		}
+	case "release":
+		if len(rest) < 1 {
+			m.errored("usage: /integrate release <path>")
+			return
+		}
+		if err := m.app.ReleaseIntegrationFile(ctx, rest[0]); err != nil {
+			m.errored(err.Error())
+		} else {
+			m.notice("released " + rest[0])
+		}
 	case "files":
-		m.notice("shared file activity tracking is not implemented yet (next phase)")
+		res, err := m.app.IntegrationReservations(ctx)
+		if err != nil {
+			m.errored(err.Error())
+			return
+		}
+		acts, _ := m.app.IntegrationActivity(ctx, 20)
+		var b strings.Builder
+		b.WriteString("reservations:\n")
+		if len(res) == 0 {
+			b.WriteString("  none\n")
+		}
+		for _, r := range res {
+			fmt.Fprintf(&b, "  %-32s %-12s expires %s\n", r.Path, r.SessionID, r.ExpiresAt.Local().Format("15:04:05"))
+		}
+		b.WriteString("activity:\n")
+		if len(acts) == 0 {
+			b.WriteString("  none\n")
+		}
+		for _, act := range acts {
+			fmt.Fprintf(&b, "  %s %-12s %-10s %s\n", act.CreatedAt.Local().Format("15:04:05"), act.SessionID, act.Action, act.Path)
+		}
+		m.notice(strings.TrimRight(b.String(), "\n"))
 	default:
 		m.errored("usage: /integrate [create|use|groups|join|invite|leave|message|broadcast|status|tasks|task|history|pause|resume|disconnect]")
 	}
