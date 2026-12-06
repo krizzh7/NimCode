@@ -2,6 +2,8 @@ package app
 
 import (
 	"testing"
+
+	"github.com/nimcode/nimcode/internal/metrics"
 )
 
 func TestAnthropicProviderSelection(t *testing.T) {
@@ -23,9 +25,20 @@ func TestAnthropicProviderSelection(t *testing.T) {
 	if !caps.Streaming || !caps.Tools || caps.Structured {
 		t.Fatalf("capabilities: %+v", caps)
 	}
-	// Per-stage Anthropic routing is rejected explicitly rather than silently
-	// producing a broken OpenAI-style client.
-	if _, err := cfg.RequestTimeoutDuration(); err != nil {
+	// Per-stage routing uses the native adapter too; the stage supplies the
+	// model before the request. Use a different session provider so the
+	// preset branch is exercised.
+	cfg.Provider = "nvidia"
+	a := &App{Cfg: cfg, Metrics: metrics.New()}
+	stage, err := a.resolveProvider("anthropic")
+	if err != nil {
 		t.Fatal(err)
+	}
+	if stage.Name() != "anthropic" {
+		t.Fatalf("stage provider: %s", stage.Name())
+	}
+	stage.SetModel("claude-stage-model")
+	if stage.Model() != "claude-stage-model" {
+		t.Fatalf("stage model: %s", stage.Model())
 	}
 }

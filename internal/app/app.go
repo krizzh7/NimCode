@@ -245,13 +245,18 @@ func (a *App) resolveProvider(name string) (provider.Provider, error) {
 	if !ok {
 		return nil, fmt.Errorf("unknown provider preset %q", name)
 	}
-	if name == "anthropic" {
-		return nil, fmt.Errorf("per-stage anthropic routing is not supported; use the session provider or an OpenAI-compatible endpoint")
-	}
 	key := os.Getenv(preset.KeyEnv)
 	reqTimeout, err := a.Cfg.RequestTimeoutDuration()
 	if err != nil {
 		return nil, err
+	}
+	if name == "anthropic" {
+		// The stage supplies the model before the request is sent.
+		return anthropic.New(anthropic.Options{
+			Name: "anthropic", BaseURL: preset.BaseURL, APIKey: key, KeyEnv: preset.KeyEnv,
+			Model: "", RequireKey: true, HTTP: &http.Client{Timeout: reqTimeout},
+			OnRetry: a.Metrics.AddRetry,
+		})
 	}
 	return openai.New(openai.Options{
 		Name:       name,

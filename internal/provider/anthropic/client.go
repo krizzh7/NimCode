@@ -59,9 +59,6 @@ func New(opt Options) (*Client, error) {
 	if strings.TrimSpace(opt.BaseURL) == "" {
 		return nil, errors.New("base URL is required")
 	}
-	if strings.TrimSpace(opt.Model) == "" {
-		return nil, errors.New("model is required")
-	}
 	if opt.MaxTokens <= 0 {
 		opt.MaxTokens = 8192
 	}
@@ -150,6 +147,9 @@ func (c *Client) Chat(ctx context.Context, req provider.Request) (provider.Strea
 	model := req.Model
 	if model == "" {
 		model = c.Model()
+	}
+	if strings.TrimSpace(model) == "" {
+		return nil, errors.New("model is empty")
 	}
 	payload, err := c.payload(model, req)
 	if err != nil {
