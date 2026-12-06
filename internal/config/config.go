@@ -141,6 +141,7 @@ type Config struct {
 	ShellTimeout     string           `mapstructure:"shell_timeout"`
 	RequestTimeout   string           `mapstructure:"request_timeout"`
 	MaxSteps         int              `mapstructure:"max_steps"`
+	MaxStalledSteps  int              `mapstructure:"max_stalled_steps"`
 	ContextBudget    int              `mapstructure:"context_budget"`
 	HistoryBudget    int              `mapstructure:"history_budget"`
 	Exclude          []string         `mapstructure:"exclude"`
@@ -230,6 +231,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("shell_timeout", "30s")
 	v.SetDefault("request_timeout", "5m")
 	v.SetDefault("max_steps", 0)
+	v.SetDefault("max_stalled_steps", 5)
 	v.SetDefault("context_budget", 0)
 	v.SetDefault("history_budget", 0)
 	v.SetDefault("exclude", []string{".git", "node_modules", "vendor", "dist", ".nimcode"})
@@ -348,6 +350,11 @@ func applyEnv(c *Config) {
 			c.MaxSteps = n
 		}
 	}
+	if v := os.Getenv("NIMCODE_MAX_STALLED_STEPS"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			c.MaxStalledSteps = n
+		}
+	}
 	if v := os.Getenv("NIMCODE_CONTEXT_BUDGET"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil {
 			c.ContextBudget = n
@@ -463,6 +470,9 @@ func (c *Config) Validate() error {
 	}
 	if c.MaxSteps < 0 || c.MaxSteps > 100 {
 		problems = append(problems, "max_steps must be 0 (unlimited) or between 1 and 100")
+	}
+	if c.MaxStalledSteps < 0 || c.MaxStalledSteps > 100 {
+		problems = append(problems, "max_stalled_steps must be 0 (disabled) or between 1 and 100")
 	}
 	if c.ContextBudget != 0 && (c.ContextBudget < 1000 || c.ContextBudget > 200000) {
 		problems = append(problems, "context_budget must be 0 (unlimited) or between 1000 and 200000")
@@ -708,6 +718,7 @@ auto_approve: false
 shell_timeout: 30s
 request_timeout: 5m
 max_steps: 0            # 0 = unlimited
+max_stalled_steps: 5    # 0 disables no-progress protection
 context_budget: 0       # 0 = no NimCode-imposed limit
 history_budget: 24000
 log_level: info
