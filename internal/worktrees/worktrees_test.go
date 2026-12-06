@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -122,5 +123,56 @@ func TestStaleReportedNotDeleted(t *testing.T) {
 func TestNotARepo(t *testing.T) {
 	if _, err := New(t.TempDir(), ""); err == nil {
 		t.Fatal("non-repository accepted")
+	}
+}
+
+func TestConcurrentWorktreesAreIsolated(t *testing.T) {
+	repoDir := repo(t)
+	root := filepath.Join(t.TempDir(), "trees")
+	m, err := New(repoDir, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	w1, err := m.Create(ctx, "session-1", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w2, err := m.Create(ctx, "session-2", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for _, wt := range []*Worktree{w1, w2} {
+		wt := wt
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			// Both sessions edit the same tracked path and add their own file.
+			os.WriteFile(filepath.Join(wt.Path, "a.txt"), []byte(wt.SessionID+"\n"), 0o644)
+			os.WriteFile(filepath.Join(wt.Path, wt.SessionID+".txt"), []byte("new\n"), 0o644)
+		}()
+	}
+	wg.Wait()
+
+	d1, _ := os.ReadFile(filepath.Join(w1.Path, "a.txt"))
+	d2, _ := os.ReadFile(filepath.Join(w2.Path, "a.txt"))
+	if string(d1) != "session-1\n" || string(d2) != "session-2\n" {
+		t.Fatalf("worktrees overwrote each other: %q %q", d1, d2)
+	}
+	main, _ := os.ReadFile(filepath.Join(repoDir, "a.txt"))
+	if string(main) != "one\n" {
+		t.Fatalf("main checkout was modified: %q", main)
+	}
+	if _, err := os.Stat(filepath.Join(w1.Path, "session-2.txt")); !os.IsNotExist(err) {
+		t.Fatal("session-2's file appeared in session-1's worktree")
+	}
+	dirty1, _, err := m.Status(ctx, "session-1")
+	if err != nil || !dirty1 {
+		t.Fatalf("session-1 status: %v %v", dirty1, err)
+	}
+	dirty2, _, err := m.Status(ctx, "session-2")
+	if err != nil || !dirty2 {
+		t.Fatalf("session-2 status: %v %v", dirty2, err)
 	}
 }
