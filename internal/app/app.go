@@ -16,6 +16,7 @@ import (
 	ctxpkg "github.com/nimcode/nimcode/internal/context"
 	"github.com/nimcode/nimcode/internal/continuity"
 	"github.com/nimcode/nimcode/internal/conv"
+	"github.com/nimcode/nimcode/internal/credentials"
 	"github.com/nimcode/nimcode/internal/gitx"
 	"github.com/nimcode/nimcode/internal/integration"
 	"github.com/nimcode/nimcode/internal/memory"
@@ -26,6 +27,7 @@ import (
 	"github.com/nimcode/nimcode/internal/project"
 	"github.com/nimcode/nimcode/internal/provider"
 	"github.com/nimcode/nimcode/internal/provider/openai"
+	"github.com/nimcode/nimcode/internal/providers"
 	"github.com/nimcode/nimcode/internal/recovery"
 	"github.com/nimcode/nimcode/internal/review"
 	"github.com/nimcode/nimcode/internal/sandbox"
@@ -59,6 +61,8 @@ type App struct {
 	Plugins     *plugins.Set
 	Integration *integration.Store
 	Continuity  *continuity.Store
+	Providers   *providers.Registry
+	Credentials *credentials.Vault
 
 	mu           sync.Mutex
 	idxMu        sync.RWMutex
@@ -123,7 +127,20 @@ func New(ctx context.Context, cfg *config.Config, approver permissions.Approver)
 		},
 	}
 
-	prov, err := BuildProvider(cfg, a.Metrics.AddRetry)
+	vault, err := credentials.Open(filepath.Join(cfg.DataDir(), "credentials.json"), filepath.Join(cfg.DataDir(), "credentials.key"))
+	if err != nil {
+		return nil, fmt.Errorf("open credential vault: %w", err)
+	}
+	a.Credentials = vault
+	a.Providers = providers.New()
+	reqTimeout, terr := cfg.RequestTimeoutDuration()
+	if terr != nil {
+		return nil, terr
+	}
+	if err := a.registerProviderPreset(cfg.Provider, cfg.BaseURL, reqTimeout); err != nil {
+		return nil, err
+	}
+	prov, err := BuildProvider(cfg, a.Metrics.AddRetry, a.keySource())
 	if err != nil {
 		return nil, err
 	}
@@ -266,7 +283,7 @@ func applyStageConfig(stages []orchestra.Stage, models map[string]config.StageCo
 // BuildProvider constructs the OpenAI-compatible client for the config.
 // onRetry, when set, is called for every retried request so retries can be
 // counted in session metrics.
-func BuildProvider(cfg *config.Config, onRetry func()) (provider.Provider, error) {
+func BuildProvider(cfg *config.Config, onRetry func(), keySource func() (string, error)) (provider.Provider, error) {
 	key, _ := cfg.APIKey() // a missing key surfaces as a clear error on first request
 	requireKey := cfg.Provider == "nvidia" || cfg.Provider == "openai" || cfg.Provider == "openrouter"
 	reqTimeout, err := cfg.RequestTimeoutDuration()
@@ -282,6 +299,7 @@ func BuildProvider(cfg *config.Config, onRetry func()) (provider.Provider, error
 		RequireKey: requireKey,
 		HTTP:       &http.Client{Timeout: reqTimeout},
 		OnRetry:    onRetry,
+		KeySource:  keySource,
 	})
 }
 
@@ -648,7 +666,14 @@ func (a *App) SwitchProvider(name string) error {
 	a.Cfg.Model = preset.Model
 	a.Cfg.BaseURL = preset.BaseURL
 	a.Cfg.APIKeyEnv = preset.KeyEnv
-	prov, err := BuildProvider(a.Cfg, a.Metrics.AddRetry)
+	reqTimeout, terr := a.Cfg.RequestTimeoutDuration()
+	if terr != nil {
+		return terr
+	}
+	if err := a.registerProviderPreset(a.Cfg.Provider, a.Cfg.BaseURL, reqTimeout); err != nil {
+		return err
+	}
+	prov, err := BuildProvider(a.Cfg, a.Metrics.AddRetry, a.keySource())
 	if err != nil {
 		return err
 	}
@@ -1018,4 +1043,47 @@ func (a *App) Close() error {
 		return a.Memory.Close()
 	}
 	return nil
+}
+
+// registerProviderPreset adds a provider and its environment key once.
+func (a *App) registerProviderPreset(id, endpoint string, timeout time.Duration) error {
+	if _, ok := a.Providers.Get(id); ok {
+		return nil
+	}
+	if err := a.Providers.Register(providers.Provider{
+		ID: id, Name: id, Type: "openai-compatible", Endpoint: endpoint, Timeout: timeout,
+	}); err != nil {
+		return err
+	}
+	if a.Cfg.APIKeyEnv != "" {
+		if err := a.Providers.AddKey(id, providers.KeyProfile{
+			ID: "env", Name: a.Cfg.APIKeyEnv, CredentialRef: "env:" + a.Cfg.APIKeyEnv, Priority: 100,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// keySource selects a key for each request and resolves its credential.
+func (a *App) keySource() func() (string, error) {
+	return func() (string, error) {
+		k, err := a.Providers.SelectKey(a.Cfg.Provider, providers.StrategyPriority, "", time.Now())
+		if err != nil {
+			// Local endpoints (custom, Ollama) may legitimately need no key.
+			if a.Cfg.Provider == "custom" || a.Cfg.Provider == "ollama" {
+				return "", nil
+			}
+			return "", err
+		}
+		if strings.HasPrefix(k.CredentialRef, "env:") {
+			name := strings.TrimPrefix(k.CredentialRef, "env:")
+			v := os.Getenv(name)
+			if v == "" {
+				return "", fmt.Errorf("API key is not set; export %s", name)
+			}
+			return v, nil
+		}
+		return a.Credentials.Get(k.CredentialRef)
+	}
 }
