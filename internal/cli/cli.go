@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -16,6 +18,7 @@ import (
 	"github.com/nimcode/nimcode/internal/agent"
 	"github.com/nimcode/nimcode/internal/app"
 	"github.com/nimcode/nimcode/internal/config"
+	"github.com/nimcode/nimcode/internal/credentials"
 	"github.com/nimcode/nimcode/internal/gitx"
 	"github.com/nimcode/nimcode/internal/logx"
 	"github.com/nimcode/nimcode/internal/memory"
@@ -81,7 +84,7 @@ func newRoot() *cobra.Command {
 	pf.StringVar(&fl.logLevel, "log-level", "", "log level: debug, info, warn, error")
 	pf.IntVar(&fl.maxSteps, "max-steps", 0, "maximum agent steps per task")
 
-	root.AddCommand(newRun(), newTeam(), newReviewCmd(), newVerifyCmd(), newMemoryCmd(), newBenchmarkCmd(), newCompareCmd(), newDepsCmd(), newInit(), newConfigCmd(), newDoctor(), newSessions(), newVersion())
+	root.AddCommand(newRun(), newTeam(), newReviewCmd(), newVerifyCmd(), newMemoryCmd(), newBenchmarkCmd(), newCompareCmd(), newDepsCmd(), newProviderCmd(), newKeysCmd(), newInit(), newConfigCmd(), newDoctor(), newSessions(), newVersion())
 	return root
 }
 
@@ -479,6 +482,172 @@ func newDepsCmd() *cobra.Command {
 			return nil
 		},
 	}
+}
+
+func newProviderCmd() *cobra.Command {
+	cmd := &cobra.Command{Use: "provider", Short: "Inspect and test model providers"}
+	list := &cobra.Command{
+		Use: "list", Short: "List provider presets",
+		RunE: func(c *cobra.Command, args []string) error {
+			cfg, err := resolveConfig(c)
+			if err != nil {
+				return err
+			}
+			names := make([]string, 0, len(config.Presets))
+			for n := range config.Presets {
+				names = append(names, n)
+			}
+			sort.Strings(names)
+			for _, n := range names {
+				mark := " "
+				if n == cfg.Provider {
+					mark = "*"
+				}
+				preset := config.Presets[n]
+				fmt.Fprintf(c.OutOrStdout(), "%s %-12s %-38s key=%s\n", mark, n, preset.BaseURL, orNone(preset.KeyEnv))
+			}
+			return nil
+		},
+	}
+	models := &cobra.Command{
+		Use: "models", Short: "List configured models",
+		RunE: func(c *cobra.Command, args []string) error {
+			cfg, err := resolveConfig(c)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(c.OutOrStdout(), "active: %s (%s)\n", cfg.Model, cfg.Provider)
+			for _, m := range cfg.Models {
+				fmt.Fprintf(c.OutOrStdout(), "  %s\n", m)
+			}
+			return nil
+		},
+	}
+	test := &cobra.Command{
+		Use: "test [provider]", Short: "Check endpoint reachability and key presence",
+		RunE: func(c *cobra.Command, args []string) error {
+			cfg, err := resolveConfig(c)
+			if err != nil {
+				return err
+			}
+			name := cfg.Provider
+			if len(args) > 0 {
+				name = strings.ToLower(args[0])
+			}
+			preset, ok := config.Presets[name]
+			if !ok {
+				return fmt.Errorf("unknown provider preset %q", name)
+			}
+			key := os.Getenv(preset.KeyEnv)
+			if preset.KeyEnv != "" && key == "" {
+				return fmt.Errorf("%s is not set", preset.KeyEnv)
+			}
+			ctx, stop := signal.NotifyContext(context.Background(), terminationSignals()...)
+			defer stop()
+			ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+			defer cancel()
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(preset.BaseURL, "/")+"/models", nil)
+			if err != nil {
+				return err
+			}
+			if key != "" {
+				req.Header.Set("Authorization", "Bearer "+key)
+			}
+			resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
+			if err != nil {
+				return fmt.Errorf("cannot reach %s: %w", preset.BaseURL, err)
+			}
+			defer resp.Body.Close()
+			io.CopyN(io.Discard, resp.Body, 1<<20)
+			if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+				return fmt.Errorf("%s rejected the credential (HTTP %d)", name, resp.StatusCode)
+			}
+			if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+				return fmt.Errorf("%s returned HTTP %d", name, resp.StatusCode)
+			}
+			fmt.Fprintf(c.OutOrStdout(), "%s: endpoint reachable and credential accepted\n", name)
+			return nil
+		},
+	}
+	cmd.AddCommand(list, models, test)
+	return cmd
+}
+
+func newKeysCmd() *cobra.Command {
+	openVault := func(c *cobra.Command) (*credentials.Vault, *config.Config, error) {
+		cfg, err := resolveConfig(c)
+		if err != nil {
+			return nil, nil, err
+		}
+		v, err := credentials.Open(filepath.Join(cfg.DataDir(), "credentials.json"), filepath.Join(cfg.DataDir(), "credentials.key"))
+		return v, cfg, err
+	}
+	cmd := &cobra.Command{Use: "keys", Short: "Manage stored API credentials (values are never printed)"}
+	list := &cobra.Command{
+		Use: "list", Short: "List credential names",
+		RunE: func(c *cobra.Command, args []string) error {
+			v, _, err := openVault(c)
+			if err != nil {
+				return err
+			}
+			names := v.Names()
+			if len(names) == 0 {
+				fmt.Fprintln(c.OutOrStdout(), "no stored credentials")
+				return nil
+			}
+			for _, n := range names {
+				fmt.Fprintln(c.OutOrStdout(), n)
+			}
+			return nil
+		},
+	}
+	add := &cobra.Command{
+		Use: "add <name>", Short: "Store a credential read from stdin",
+		Args: cobra.ExactArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			data, err := io.ReadAll(io.LimitReader(c.InOrStdin(), 64<<10))
+			if err != nil {
+				return err
+			}
+			secret := strings.TrimSpace(string(data))
+			if secret == "" {
+				return fmt.Errorf("no credential on stdin; pipe it, e.g. printf %%s \"$KEY\" | nimcode keys add nvidia.primary")
+			}
+			v, _, err := openVault(c)
+			if err != nil {
+				return err
+			}
+			if err := v.Put(args[0], secret); err != nil {
+				return err
+			}
+			fmt.Fprintln(c.OutOrStdout(), "stored", args[0])
+			return nil
+		},
+	}
+	remove := &cobra.Command{
+		Use: "remove <name>", Short: "Delete a stored credential",
+		Args: cobra.ExactArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			v, _, err := openVault(c)
+			if err != nil {
+				return err
+			}
+			if err := v.Delete(args[0]); err != nil {
+				return err
+			}
+			fmt.Fprintln(c.OutOrStdout(), "removed", args[0])
+			return nil
+		},
+	}
+	cmd.AddCommand(list, add, remove)
+	return cmd
+}
+
+func orNone(s string) string {
+	if s == "" {
+		return "(none)"
+	}
+	return s
 }
 
 func newInit() *cobra.Command {
