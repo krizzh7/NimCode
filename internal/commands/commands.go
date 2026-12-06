@@ -98,6 +98,8 @@ var Specs = []Spec{
 	{Name: "skill", Usage: "/skill <name|off>", Help: "apply a skill to the next request"},
 	{Name: "benchmark", Usage: "/benchmark [run|model|history]", Help: "run or inspect repeatable benchmark suites"},
 	{Name: "compare", Usage: "/compare <prompt>", Help: "compare the current and configured models side by side"},
+	{Name: "sessions", Usage: "/sessions", Help: "list all sessions with aliases and status"},
+	{Name: "session", Usage: "/session [new|switch|rename|close|status]", Help: "manage and switch sessions"},
 	{Name: "resume", Usage: "/resume [id|last|search <text>|delete <id>]", Help: "list, search, resume, or delete sessions"},
 	{Name: "export", Usage: "/export [md|json]", Help: "export the current session"},
 	{Name: "stats", Usage: "/stats", Help: "show session metrics"},

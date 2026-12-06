@@ -504,6 +504,90 @@ func (m *Model) executeSlash(raw string) tea.Cmd {
 			m.errored("usage: /mcp [list|add <name> <command> [args...]|auth <name>|remove <name>]")
 		}
 
+	case "sessions":
+		ctx, cancel := m.bg()
+		defer cancel()
+		list, err := m.app.Sessions(ctx)
+		if err != nil {
+			m.errored(err.Error())
+			return nil
+		}
+		if len(list) == 0 {
+			m.notice("no sessions")
+			return nil
+		}
+		var b strings.Builder
+		for _, sess := range list {
+			mark := " "
+			if m.app.Session != nil && sess.ID == m.app.Session.ID {
+				mark = "*"
+			}
+			fmt.Fprintf(&b, "%s %-12s %-9s %-12s %s/%s  %s\n", mark, sess.Alias, sess.Status, sess.Role, sess.Provider, sess.Model, truncate(sess.Title, 30))
+		}
+		b.WriteString("\n/session switch <alias> · new · rename · close · status")
+		m.notice(strings.TrimRight(b.String(), "\n"))
+
+	case "session":
+		sub := "status"
+		if len(cmd.Args) > 0 {
+			sub = cmd.Args[0]
+		}
+		ctx, cancel := m.bg()
+		defer cancel()
+		switch sub {
+		case "new":
+			sess, err := m.app.NewSession(ctx)
+			if err != nil {
+				m.errored(err.Error())
+				return nil
+			}
+			m.items = nil
+			m.assistantIdx = -1
+			m.renderItems()
+			m.notice("created " + sess.Alias + " (" + sess.ID + ")")
+
+		case "switch":
+			if len(cmd.Args) < 2 {
+				m.errored("usage: /session switch <alias-or-id>")
+				return nil
+			}
+			msgs, err := m.app.SwitchSession(ctx, cmd.Args[1])
+			if err != nil {
+				m.errored(err.Error())
+				return nil
+			}
+			m.loadMessages(msgs)
+			m.notice("switched to " + m.app.Session.Alias)
+
+		case "rename":
+			if len(cmd.Args) < 3 {
+				m.errored("usage: /session rename <alias-or-id> <new-alias>")
+				return nil
+			}
+			if err := m.app.RenameSession(ctx, cmd.Args[1], cmd.Args[2]); err != nil {
+				m.errored(err.Error())
+			} else {
+				m.notice("renamed to " + cmd.Args[2])
+			}
+
+		case "close":
+			if len(cmd.Args) < 2 {
+				m.errored("usage: /session close <alias-or-id>")
+				return nil
+			}
+			if err := m.app.CloseSession(ctx, cmd.Args[1]); err != nil {
+				m.errored(err.Error())
+			} else {
+				m.notice("closed " + cmd.Args[1])
+			}
+
+		case "status":
+			m.notice(m.app.CurrentSession())
+
+		default:
+			m.errored("usage: /session [new|switch <x>|rename <x> <alias>|close <x>|status]")
+		}
+
 	case "resume":
 		m.runResume(cmd.Args)
 

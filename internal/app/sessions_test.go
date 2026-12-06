@@ -1,0 +1,58 @@
+package app
+
+import (
+	"context"
+	"testing"
+
+	"github.com/nimcode/nimcode/internal/permissions"
+)
+
+func TestSessionSwitchPreservesHistory(t *testing.T) {
+	srv := mockServer(t, `{"choices":[{"delta":{"content":"first answer"},"finish_reason":"stop"}]}`, `{"choices":[{"delta":{"content":"second answer"},"finish_reason":"stop"}]}`)
+	defer srv.Close()
+	cfg := testConfig(t, srv.URL)
+	a, err := New(context.Background(), cfg, permissions.PolicyApprover{Auto: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	ctx := context.Background()
+	if err := a.Send(ctx, "first question", nil); err != nil {
+		t.Fatal(err)
+	}
+	first := a.Session
+	if first.Alias != "session-1" {
+		t.Fatalf("first alias: %q", first.Alias)
+	}
+	if _, err := a.NewSession(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if a.Session.Alias != "session-2" {
+		t.Fatalf("second alias: %q", a.Session.Alias)
+	}
+	if len(a.Agent.History()) != 0 {
+		t.Fatal("new session inherited history")
+	}
+	msgs, err := a.SwitchSession(ctx, "session-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(msgs) != 2 || len(a.Agent.History()) != 2 {
+		t.Fatalf("history not restored: %d %d", len(msgs), len(a.Agent.History()))
+	}
+	if a.Session.ID != first.ID {
+		t.Fatal("session identity not restored")
+	}
+	if err := a.RenameSession(ctx, "session-1", "architect"); err != nil {
+		t.Fatal(err)
+	}
+	if a.Session.Alias != "architect" {
+		t.Fatalf("rename not reflected: %q", a.Session.Alias)
+	}
+	if err := a.CloseSession(ctx, "session-2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.CloseSession(ctx, "architect"); err == nil {
+		t.Fatal("active session was closable")
+	}
+}
