@@ -176,3 +176,89 @@ func TestConcurrentWorktreesAreIsolated(t *testing.T) {
 		t.Fatalf("session-2 status: %v %v", dirty2, err)
 	}
 }
+
+func TestSymlinkedRootIsCanonicalized(t *testing.T) {
+	repoDir := repo(t)
+	realRoot := filepath.Join(t.TempDir(), "real-trees")
+	if err := os.MkdirAll(realRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(t.TempDir(), "alias-trees")
+	if err := os.Symlink(realRoot, alias); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	m, err := New(repoDir, alias)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if _, err := m.Create(ctx, "session-1", "HEAD"); err != nil {
+		t.Fatal(err)
+	}
+	list, err := m.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || list[0].SessionID != "session-1" {
+		t.Fatalf("worktree invisible through a symlinked root: %+v", list)
+	}
+	if _, err := m.Get(ctx, "session-1"); err != nil {
+		t.Fatalf("lookup failed: %v", err)
+	}
+}
+
+func TestConcurrentCreationAllRegistered(t *testing.T) {
+	repoDir := repo(t)
+	root := filepath.Join(t.TempDir(), "trees")
+	m, err := New(repoDir, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	sessions := []string{"s1", "s2", "s3", "s4"}
+	errs := make(chan error, len(sessions))
+	var wg sync.WaitGroup
+	for _, session := range sessions {
+		session := session
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := m.Create(ctx, session, "HEAD")
+			errs <- err
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	list, err := m.List(ctx)
+	if err != nil || len(list) != len(sessions) {
+		t.Fatalf("lost registrations: %d %v", len(list), err)
+	}
+	paths := map[string]bool{}
+	for _, session := range sessions {
+		wt, err := m.Get(ctx, session)
+		if err != nil {
+			t.Fatalf("%s not discoverable: %v", session, err)
+		}
+		if paths[wt.Path] {
+			t.Fatalf("worktree path shared: %s", wt.Path)
+		}
+		paths[wt.Path] = true
+	}
+	// Removing one session must not affect the others.
+	if err := m.Remove(ctx, "s1", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Get(ctx, "s1"); err == nil {
+		t.Fatal("removed session still listed")
+	}
+	for _, session := range sessions[1:] {
+		if _, err := m.Get(ctx, session); err != nil {
+			t.Fatalf("%s vanished after another removal: %v", session, err)
+		}
+	}
+}
