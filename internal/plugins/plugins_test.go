@@ -2,6 +2,7 @@ package plugins
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -94,26 +95,9 @@ func TestPermissionDenied(t *testing.T) {
 	e := &tools.Executor{WS: ws, Perm: perm, Extra: set.Tools(nil, time.Second, dir)}
 	out := e.Execute(context.Background(), tools.Call{ID: "1", Name: "plugin_x", Arguments: `{}`})
 	var denied *tools.DeniedError
-	if !errorsAs(out.Err, &denied) {
+	if !errors.As(out.Err, &denied) {
 		t.Fatalf("plugin ran without approval: %+v", out)
 	}
-}
-
-func errorsAs(err error, target any) bool {
-	if err == nil {
-		return false
-	}
-	switch t := target.(type) {
-	case **tools.DeniedError:
-		for e := err; e != nil; {
-			if d, ok := e.(*tools.DeniedError); ok {
-				*t = d
-				return true
-			}
-			break
-		}
-	}
-	return false
 }
 
 func TestMissingDir(t *testing.T) {
