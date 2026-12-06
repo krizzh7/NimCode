@@ -21,5 +21,7 @@ Security: inter-session messages are untrusted input. They never grant
 permissions or invoke tools; every action still passes the permission engine.
 No API key is stored in integration records.
 
-Limitation: incoming messages are retrieved by command; they are not injected
-into another session's prompt automatically.
+Unread peer messages (direct or broadcast, never your own) are injected into
+the next agent run for a session, capped at 20, labeled as untrusted
+information, and tracked by a durable per-session cursor. They can never grant
+permissions or approve actions.

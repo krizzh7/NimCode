@@ -36,7 +36,9 @@ trust-gated `internal/memory` store.
    cap, per-task timeout, hop limit, cancellation, and isolated per-task agents;
    concurrency is forced to 1 when approvals are interactive so a decision can
    never reach the wrong request.
-6. **Continuity** (`6698800`, `db0fbe1`): versioned checkpoints with objective,
+6. **Peer context** (`2872ae4`, `9767ccf`): bounded, cursor-tracked,
+   explicitly untrusted integration messages injected before an agent run.
+7. **Continuity** (`6698800`, `db0fbe1`): versioned checkpoints with objective,
    task state, completed/remaining work, decisions, file changes, errors,
    outstanding approvals, and exact next action; trust classes; hashes;
    session working memory; conflict detection preserving both versions;
@@ -88,8 +90,8 @@ continuity views.
 
 - Multi-session agents share one provider and executor; concurrency with
   interactive approvals is deliberately serialized.
-- Integration messages are stored but not automatically injected into another
-  session's prompt; retrieval is a command/context operation.
+- Integration messages are injected only into the addressed session's next
+  run, capped and labeled untrusted; they are never treated as instructions.
 - File reservations protect cooperating NimCode sessions; they are not an OS
   lock against other programs.
 - The dedicated integration/continuity TUI views are not implemented; the

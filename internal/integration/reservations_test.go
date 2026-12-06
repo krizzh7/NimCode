@@ -2,6 +2,7 @@ package integration
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -113,5 +114,42 @@ func TestReleaseAllAndActivity(t *testing.T) {
 	acts, err := s.Activity(ctx, "team", 10)
 	if err != nil || len(acts) != 1 || acts[0].Action != "edit" || acts[0].Detail != "updated parser" {
 		t.Fatalf("activity: %+v %v", acts, err)
+	}
+}
+
+func TestReservationsSurviveCrashAndExpire(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "i.db")
+	ctx := context.Background()
+	s1, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s1.CreateGroup(ctx, "team", "/ws")
+	s1.Join(ctx, "team", "ses_1", "session-1", "")
+	s1.Join(ctx, "team", "ses_2", "session-2", "")
+	if _, err := s1.Reserve(ctx, "team", "ses_1", "short.go", time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s1.Reserve(ctx, "team", "ses_1", "long.go", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	s1.Close() // simulate a crash: nothing is released
+
+	time.Sleep(5 * time.Millisecond)
+	s2, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s2.Close()
+	list, err := s2.Reservations(ctx, "team")
+	if err != nil || len(list) != 1 || list[0].Path != "long.go" {
+		t.Fatalf("after crash: %+v %v", list, err)
+	}
+	if _, err := s2.Reserve(ctx, "team", "ses_2", "long.go", time.Minute); err == nil {
+		t.Fatal("live reservation from a crashed session was not honored")
+	}
+	if _, err := s2.Reserve(ctx, "team", "ses_2", "short.go", time.Minute); err != nil {
+		t.Fatalf("expired reservation was not reclaimed: %v", err)
 	}
 }
