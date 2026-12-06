@@ -171,6 +171,7 @@ func New(ctx context.Context, cfg *config.Config, approver permissions.Approver)
 		a.Agent.ProjectInstructions = "Project instructions (" + name + "):\n" + text
 	}
 	a.Agent.MaxSteps = cfg.MaxSteps
+	a.Agent.MaxStalledSteps = cfg.MaxStalledSteps
 	a.Agent.HistoryBudget = cfg.HistoryBudget
 	a.Agent.Context = a.Context
 	a.Agent.Metrics = a.Metrics

@@ -76,14 +76,17 @@ type Event struct {
 
 // Agent owns a conversation and drives the tool loop.
 type Agent struct {
-	Provider      provider.Provider
-	Exec          *tools.Executor
-	MaxSteps      int
-	Mode          Mode
-	Workdir       string
-	Context       *ctxpkg.Manager
-	ContextBudget int
-	Metrics       *metrics.Metrics
+	Provider provider.Provider
+	Exec     *tools.Executor
+	MaxSteps int
+	// MaxStalledSteps stops an unlimited run that makes no progress.
+	// 0 disables the protection.
+	MaxStalledSteps int
+	Mode            Mode
+	Workdir         string
+	Context         *ctxpkg.Manager
+	ContextBudget   int
+	Metrics         *metrics.Metrics
 	// SystemExtra is appended to the system prompt, used by orchestrated
 	// specialist stages.
 	SystemExtra string
@@ -286,6 +289,8 @@ func (a *Agent) Run(ctx context.Context, prompt string, em func(Event)) error {
 	}
 
 	seenCalls := map[string]bool{}
+	sigCount := map[string]int{}
+	stalled := 0
 	for step := 0; unlimited || step < maxSteps; step++ {
 		if err := ctx.Err(); err != nil {
 			emitState(em, StateCancelled)
@@ -342,6 +347,7 @@ func (a *Agent) Run(ctx context.Context, prompt string, em func(Event)) error {
 			return nil
 		}
 		emitState(em, StateExecuting)
+		progressed := strings.TrimSpace(text) != ""
 		for _, tc := range calls {
 			if err := ctx.Err(); err != nil {
 				emitState(em, StateCancelled)
@@ -356,11 +362,16 @@ func (a *Agent) Run(ctx context.Context, prompt string, em func(Event)) error {
 			cc := c
 			emit(em, Event{Kind: EventToolStart, Call: &cc})
 			var out tools.Outcome
-			if seenCalls[key] {
-				out = tools.Outcome{Call: cc, Err: errors.New("duplicate tool call ignored")}
+			sig := c.Name + "\x00" + c.Arguments
+			if seenCalls[key] || sigCount[sig] >= 2 {
+				out = tools.Outcome{Call: cc, Err: errors.New("duplicate tool call ignored (repeated identical call blocked)")}
 			} else {
 				seenCalls[key] = true
+				sigCount[sig]++
 				out = a.Exec.Execute(ctx, cc)
+				if out.Err == nil {
+					progressed = true
+				}
 			}
 			if a.Metrics != nil {
 				a.Metrics.AddToolTime(out.Result.Duration)
@@ -378,6 +389,18 @@ func (a *Agent) Run(ctx context.Context, prompt string, em func(Event)) error {
 				emit(em, Event{Kind: EventDone, State: StateCancelled, Err: ctx.Err()})
 				return ctx.Err()
 			}
+		}
+		if !progressed {
+			stalled++
+			if a.MaxStalledSteps > 0 && stalled >= a.MaxStalledSteps {
+				err := fmt.Errorf("no progress after %d consecutive step(s); stopping (max_stalled_steps=%d)", stalled, a.MaxStalledSteps)
+				emitState(em, StateFailed)
+				emit(em, Event{Kind: EventError, Err: err, State: StateFailed})
+				emit(em, Event{Kind: EventDone, State: StateFailed, Err: err})
+				return err
+			}
+		} else {
+			stalled = 0
 		}
 	}
 	err := fmt.Errorf("agent step limit reached (%d steps)", maxSteps)
