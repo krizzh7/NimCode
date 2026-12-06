@@ -39,6 +39,13 @@ func New(repo, root string) (*Manager, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Git reports canonical paths, so both the repository and the managed root
+	// must be canonical too. Otherwise a symlinked parent (for example
+	// /var -> /private/var on macOS) makes every worktree invisible.
+	abs, err = filepath.EvalSymlinks(abs)
+	if err != nil {
+		return nil, err
+	}
 	if _, err := os.Stat(filepath.Join(abs, ".git")); err != nil {
 		return nil, fmt.Errorf("%s is not a Git repository: %w", abs, err)
 	}
@@ -48,7 +55,25 @@ func New(repo, root string) (*Manager, error) {
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return nil, err
 	}
-	return &Manager{Repo: abs, Root: root}, nil
+	rootAbs, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	rootReal, err := filepath.EvalSymlinks(rootAbs)
+	if err != nil {
+		return nil, err
+	}
+	return &Manager{Repo: abs, Root: rootReal}, nil
+}
+
+// contains reports whether p is inside the managed root using path-aware
+// comparison rather than a string prefix.
+func (m *Manager) contains(p string) bool {
+	rel, err := filepath.Rel(m.Root, p)
+	if err != nil || filepath.IsAbs(rel) {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func validSession(id string) error {
@@ -114,7 +139,11 @@ func (m *Manager) Create(ctx context.Context, sessionID, base string) (*Worktree
 		if err != nil {
 			return err
 		}
-		wt = &Worktree{SessionID: sessionID, Path: path, Branch: branch, Base: base, CreatedAt: time.Now().UTC()}
+		canonical := path
+		if real, rerr := filepath.EvalSymlinks(path); rerr == nil {
+			canonical = real
+		}
+		wt = &Worktree{SessionID: sessionID, Path: canonical, Branch: branch, Base: base, CreatedAt: time.Now().UTC()}
 		return nil
 	})
 	return wt, err
@@ -129,9 +158,15 @@ func (m *Manager) List(ctx context.Context) ([]Worktree, error) {
 	var list []Worktree
 	var cur Worktree
 	flush := func() {
-		if cur.Path != "" && strings.HasPrefix(cur.Path, m.Root+string(filepath.Separator)) {
-			cur.SessionID = filepath.Base(cur.Path)
-			list = append(list, cur)
+		if cur.Path != "" {
+			// Normalize what Git reported before comparing.
+			if real, err := filepath.EvalSymlinks(cur.Path); err == nil {
+				cur.Path = real
+			}
+			if m.contains(cur.Path) {
+				cur.SessionID = filepath.Base(cur.Path)
+				list = append(list, cur)
+			}
 		}
 		cur = Worktree{}
 	}
