@@ -67,6 +67,18 @@ func (m *Model) panelView() string {
 		}
 		b.WriteString("\n" + m.styles.Muted.Render("Values are never displayed. Manage with: nimcode keys add|list|remove"))
 
+	case "worktrees":
+		b.WriteString(m.styles.Accent.Bold(true).Render("Session worktrees") + "\n\n")
+		if m.worktreeErr != "" {
+			b.WriteString(m.styles.Warn.Render(m.worktreeErr) + "\n")
+		} else if len(m.worktreeSnap) == 0 {
+			b.WriteString(m.styles.Muted.Render("no managed worktrees") + "\n")
+		}
+		for _, wt := range m.worktreeSnap {
+			fmt.Fprintf(&b, "  %-16s %-24s %s\n", wt.SessionID, wt.Branch, wt.Path)
+		}
+		b.WriteString("\n" + m.styles.Muted.Render("Manage with: nimcode worktree list|create|status|remove · esc close"))
+
 	case "about":
 		b.WriteString(m.styles.Accent.Bold(true).Render("About NimCode") + "\n\n")
 		line("version", version.Info())

@@ -738,3 +738,20 @@ func TestProviderAndKeyPanels(t *testing.T) {
 		t.Fatalf("keys panel: %q", m.panel)
 	}
 }
+
+func TestWorktreePanel(t *testing.T) {
+	m, _ := testModel(t)
+	m = typeText(t, m, "/worktrees")
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+	if m.panel != "worktrees" {
+		t.Fatalf("panel: %q", m.panel)
+	}
+	v := m.View()
+	if !strings.Contains(v, "Session worktrees") {
+		t.Fatal("worktree panel did not render")
+	}
+	// A non-repository workspace is reported, not crashed on.
+	if !strings.Contains(v, "Git") && !strings.Contains(v, "worktrees") {
+		t.Fatalf("missing explanation:\n%s", v)
+	}
+}

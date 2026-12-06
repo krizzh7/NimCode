@@ -651,6 +651,17 @@ func (m *Model) executeSlash(raw string) tea.Cmd {
 	case "keys":
 		m.panel = "keys"
 
+	case "worktrees":
+		ctx, cancel := m.bg()
+		defer cancel()
+		list, err := m.app.ListWorktrees(ctx)
+		m.worktreeSnap = list
+		m.worktreeErr = ""
+		if err != nil {
+			m.worktreeErr = err.Error()
+		}
+		m.panel = "worktrees"
+
 	case "resume":
 		m.runResume(cmd.Args)
 

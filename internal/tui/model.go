@@ -24,6 +24,7 @@ import (
 	"github.com/nimcode/nimcode/internal/tools"
 	"github.com/nimcode/nimcode/internal/update"
 	"github.com/nimcode/nimcode/internal/version"
+	"github.com/nimcode/nimcode/internal/worktrees"
 )
 
 type chatItem struct {
@@ -95,16 +96,18 @@ type Model struct {
 	memoryConfirmed int
 	memoryProposed  int
 
-	authCh     chan tea.Msg
-	view       string
-	viewOffset int
-	intSnap    integrationSnapshot
-	contSnap   continuitySnapshot
-	hotspots   []hotspot
-	hoverID    string
-	panel      string
-	pulse      int
-	memMB      int64
+	authCh       chan tea.Msg
+	view         string
+	viewOffset   int
+	worktreeSnap []worktrees.Worktree
+	worktreeErr  string
+	intSnap      integrationSnapshot
+	contSnap     continuitySnapshot
+	hotspots     []hotspot
+	hoverID      string
+	panel        string
+	pulse        int
+	memMB        int64
 }
 
 type agentEventMsg agent.Event
