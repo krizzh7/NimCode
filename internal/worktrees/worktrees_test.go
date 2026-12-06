@@ -44,6 +44,21 @@ func TestCreateInspectRemove(t *testing.T) {
 	if wt.Branch != "nimcode/session-1" || !strings.HasPrefix(wt.Path, root) {
 		t.Fatalf("worktree: %+v", wt)
 	}
+	// Paths are canonical; build the expectation from the canonical root, not
+	// the possibly symlinked argument.
+	expectedPath := filepath.Join(canonicalPath(t, m.Root), "session-1")
+	if wt.Path != expectedPath {
+		t.Fatalf("worktree path: got %s want %s", wt.Path, expectedPath)
+	}
+	if _, err := os.Stat(wt.Path); err != nil {
+		t.Fatalf("worktree directory missing: %v", err)
+	}
+	if out, err := exec.Command("git", "-C", wt.Path, "symbolic-ref", "--short", "HEAD").Output(); err != nil || strings.TrimSpace(string(out)) != "nimcode/session-1" {
+		t.Fatalf("worktree is not on its branch: %q %v", out, err)
+	}
+	if listed, err := m.List(ctx); err != nil || len(listed) != 1 || listed[0].Path != wt.Path {
+		t.Fatalf("immediately after create, list=%+v err=%v", listed, err)
+	}
 	if _, err := os.Stat(filepath.Join(wt.Path, "a.txt")); err != nil {
 		t.Fatal("worktree does not contain the repository")
 	}
@@ -107,8 +122,11 @@ func TestLockAndValidation(t *testing.T) {
 func TestStaleReportedNotDeleted(t *testing.T) {
 	repoDir := repo(t)
 	root := filepath.Join(t.TempDir(), "trees")
-	m, _ := New(repoDir, root)
-	orphan := filepath.Join(root, "orphan")
+	m, err := New(repoDir, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	orphan := filepath.Join(canonicalPath(t, m.Root), "orphan")
 	os.MkdirAll(orphan, 0o755)
 	os.WriteFile(filepath.Join(orphan, "keep.txt"), []byte("user data"), 0o644)
 	stale, err := m.Stale(context.Background())
@@ -261,4 +279,18 @@ func TestConcurrentCreationAllRegistered(t *testing.T) {
 			t.Fatalf("%s vanished after another removal: %v", session, err)
 		}
 	}
+}
+
+// canonicalPath resolves a path the same way the worktree manager does.
+func canonicalPath(t *testing.T, path string) string {
+	t.Helper()
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resolved
 }
