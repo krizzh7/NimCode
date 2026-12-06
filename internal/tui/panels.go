@@ -31,6 +31,42 @@ func (m *Model) panelView() string {
 		line("workspace", shortPath(m.app.WS.Root))
 		line("config", shortPath(m.app.Cfg.ConfigPath))
 		b.WriteString("\n" + m.styles.Muted.Render("a auto-approve · t theme · b sidebar · m mode · esc close"))
+	case "providers":
+		b.WriteString(m.styles.Accent.Bold(true).Render("Providers and API keys") + "\n\n")
+		if m.app.Providers == nil {
+			b.WriteString(m.styles.Muted.Render("provider registry unavailable") + "\n")
+			break
+		}
+		list := m.app.Providers.List()
+		if len(list) == 0 {
+			b.WriteString(m.styles.Muted.Render("no providers registered") + "\n")
+		}
+		for _, prov := range list {
+			fmt.Fprintf(&b, "%s  %s\n", m.styles.SideValue.Render(prov.ID), m.styles.Muted.Render(prov.Endpoint))
+			for _, k := range prov.Keys {
+				fmt.Fprintf(&b, "   key %-12s %-12s req=%d fail=%d tokens=%d/%d\n", k.ID, k.Health, k.Requests, k.Failures, k.InputTokens, k.OutputTokens)
+			}
+			for _, mo := range prov.Models {
+				fmt.Fprintf(&b, "   model %-20s ctx=%d\n", mo.ID, mo.ContextWindow)
+			}
+		}
+		b.WriteString("\n" + m.styles.Muted.Render("esc close · credentials are managed with: nimcode keys add|list|remove"))
+
+	case "keys":
+		b.WriteString(m.styles.Accent.Bold(true).Render("Stored credentials") + "\n\n")
+		if m.app.Credentials == nil {
+			b.WriteString(m.styles.Muted.Render("credential vault unavailable") + "\n")
+			break
+		}
+		names := m.app.Credentials.Names()
+		if len(names) == 0 {
+			b.WriteString(m.styles.Muted.Render("no stored credentials") + "\n")
+		}
+		for _, n := range names {
+			b.WriteString("  " + n + "\n")
+		}
+		b.WriteString("\n" + m.styles.Muted.Render("Values are never displayed. Manage with: nimcode keys add|list|remove"))
+
 	case "about":
 		b.WriteString(m.styles.Accent.Bold(true).Render("About NimCode") + "\n\n")
 		line("version", version.Info())

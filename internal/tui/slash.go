@@ -117,7 +117,7 @@ func (m *Model) executeSlash(raw string) tea.Cmd {
 		return nil
 	}
 	switch cmd.Name {
-	case "help", "keys":
+	case "help":
 		m.appendHelp()
 
 	case "model":
@@ -644,6 +644,12 @@ func (m *Model) executeSlash(raw string) tea.Cmd {
 			return scheduleCmd(m.app, max)
 		}
 		m.runIntegrate(cmd.Args)
+
+	case "providers":
+		m.panel = "providers"
+
+	case "keys":
+		m.panel = "keys"
 
 	case "resume":
 		m.runResume(cmd.Args)
@@ -1429,6 +1435,31 @@ func (m *Model) runIntegrate(args []string) {
 		} else {
 			m.notice("integration group disconnected")
 		}
+	case "plans":
+		g, err := m.app.CurrentIntegrationGroup(ctx)
+		if err != nil {
+			m.errored(err.Error())
+			return
+		}
+		plans, err := m.app.Integration.Plans(ctx, g.ID)
+		if err != nil {
+			m.errored(err.Error())
+			return
+		}
+		if len(plans) == 0 {
+			m.notice("no integration plans")
+			return
+		}
+		var b strings.Builder
+		for _, plan := range plans {
+			approved := "-"
+			if plan.Approval != nil {
+				approved = fmt.Sprintf("v%d", plan.Approval.PlanVersion)
+			}
+			fmt.Fprintf(&b, "  %s  %-22s v%-3d %d change(s) %d conflict(s) approval=%s\n", plan.ID, plan.Status, plan.Version, len(plan.Changes), len(plan.Conflicts), approved)
+		}
+		m.notice(strings.TrimRight(b.String(), "\n"))
+
 	case "history":
 		msgs, err := m.app.IntegrationMessages(ctx, 50)
 		if err != nil {
