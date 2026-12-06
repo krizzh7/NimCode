@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func repo(t *testing.T) string {
@@ -293,4 +294,30 @@ func canonicalPath(t *testing.T, path string) string {
 		t.Fatal(err)
 	}
 	return resolved
+}
+
+func TestStaleSerializedWithMutations(t *testing.T) {
+	repoDir := repo(t)
+	m, err := New(repoDir, filepath.Join(t.TempDir(), "trees"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.mu.Lock()
+	done := make(chan struct{})
+	go func() {
+		_, _ = m.Stale(context.Background())
+		close(done)
+	}()
+	select {
+	case <-done:
+		m.mu.Unlock()
+		t.Fatal("Stale ran while a mutation held the lock")
+	case <-time.After(100 * time.Millisecond):
+	}
+	m.mu.Unlock()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Stale did not complete after the lock was released")
+	}
 }
