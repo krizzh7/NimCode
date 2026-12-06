@@ -15,6 +15,7 @@ import (
 	"github.com/nimcode/nimcode/internal/config"
 	"github.com/nimcode/nimcode/internal/conv"
 	"github.com/nimcode/nimcode/internal/credentials"
+	"github.com/nimcode/nimcode/internal/memory"
 	"github.com/nimcode/nimcode/internal/metrics"
 	"github.com/nimcode/nimcode/internal/permissions"
 	"github.com/nimcode/nimcode/internal/provider"
@@ -753,5 +754,23 @@ func TestWorktreePanel(t *testing.T) {
 	// A non-repository workspace is reported, not crashed on.
 	if !strings.Contains(v, "Git") && !strings.Contains(v, "worktrees") {
 		t.Fatalf("missing explanation:\n%s", v)
+	}
+}
+
+func TestSlashHandlersDoNotPanicWithoutArgs(t *testing.T) {
+	m, _ := testModel(t)
+	mem, err := memory.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mem.Close()
+	m.app.Memory = mem
+	for _, input := range []string{"/integrate", "/integrate   ", "/git", "/memory"} {
+		m = typeText(t, m, input)
+		before := len(m.items)
+		m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+		if len(m.items) == before {
+			t.Fatalf("%q produced no output", input)
+		}
 	}
 }
