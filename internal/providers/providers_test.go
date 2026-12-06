@@ -1,6 +1,7 @@
 package providers
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -162,4 +163,37 @@ func TestModelsAndCopies(t *testing.T) {
 		t.Fatalf("unexpected keys: %+v", keys)
 	}
 	_ = errors.New("")
+}
+
+func TestKeyConnectivityCheck(t *testing.T) {
+	r := setup(t)
+	r.AddKey("openai", KeyProfile{ID: "k1", CredentialRef: "vault.openai.1"})
+	var seen KeyProfile
+	if err := r.TestKey(context.Background(), "openai", "k1", func(_ context.Context, k KeyProfile) error {
+		seen = k
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if seen.CredentialRef != "vault.openai.1" {
+		t.Fatalf("checker did not receive the profile: %+v", seen)
+	}
+	keys := r.Keys("openai")
+	if keys[0].Health != KeyHealthy {
+		t.Fatalf("health: %s", keys[0].Health)
+	}
+	boom := errors.New("connection refused")
+	if err := r.TestKey(context.Background(), "openai", "k1", func(context.Context, KeyProfile) error { return boom }); err == nil {
+		t.Fatal("checker error was not returned")
+	}
+	keys = r.Keys("openai")
+	if keys[0].Failures != 1 {
+		t.Fatalf("failure not recorded: %+v", keys[0])
+	}
+	if err := r.TestKey(context.Background(), "openai", "missing", func(context.Context, KeyProfile) error { return nil }); err == nil {
+		t.Fatal("missing key accepted")
+	}
+	if err := r.TestKey(context.Background(), "openai", "k1", nil); err == nil {
+		t.Fatal("nil checker accepted")
+	}
 }

@@ -7,6 +7,7 @@
 package providers
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sort"
@@ -498,4 +499,41 @@ func (r *Registry) Health(providerID string) ProviderHealth {
 		return HealthDegraded
 	}
 	return HealthAvailable
+}
+
+// KeyChecker tests a key's connectivity. It receives the profile (including
+// the credential reference) and must resolve the secret itself; no secret is
+// held by the registry.
+type KeyChecker func(ctx context.Context, k KeyProfile) error
+
+// TestKey runs a connectivity check and records the outcome. A successful
+// check marks the key healthy; a failed one records a failure and leaves the
+// health unknown (the checker must use RecordResult for 401/429 details).
+func (r *Registry) TestKey(ctx context.Context, providerID, keyID string, check KeyChecker) error {
+	if check == nil {
+		return errors.New("no key checker")
+	}
+	r.mu.Lock()
+	k, err := r.keyLocked(providerID, keyID)
+	if err != nil {
+		r.mu.Unlock()
+		return err
+	}
+	profile := *k
+	r.mu.Unlock()
+
+	checkErr := check(ctx, profile)
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	current, err := r.keyLocked(providerID, keyID)
+	if err != nil {
+		return err
+	}
+	if checkErr != nil {
+		current.Failures++
+		return checkErr
+	}
+	current.Health = KeyHealthy
+	return nil
 }
