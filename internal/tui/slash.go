@@ -13,6 +13,7 @@ import (
 	"github.com/nimcode/nimcode/internal/bench"
 	"github.com/nimcode/nimcode/internal/commands"
 	"github.com/nimcode/nimcode/internal/conv"
+	"github.com/nimcode/nimcode/internal/integration"
 	"github.com/nimcode/nimcode/internal/memory"
 	"github.com/nimcode/nimcode/internal/review"
 	"github.com/nimcode/nimcode/internal/sessions"
@@ -589,6 +590,20 @@ func (m *Model) executeSlash(raw string) tea.Cmd {
 		}
 
 	case "integrate":
+		if len(cmd.Args) > 0 && cmd.Args[0] == "schedule" {
+			if m.scheduling {
+				m.errored("a schedule is already running")
+				return nil
+			}
+			max := 2
+			if len(cmd.Args) > 1 {
+				fmt.Sscanf(cmd.Args[1], "%d", &max)
+			}
+			m.scheduling = true
+			m.state = "scheduling"
+			m.activityAdd("schedule: starting")
+			return scheduleCmd(m.app, max)
+		}
 		m.runIntegrate(cmd.Args)
 
 	case "resume":
@@ -1375,5 +1390,19 @@ func (m *Model) runIntegrate(args []string) {
 		m.notice(strings.TrimRight(b.String(), "\n"))
 	default:
 		m.errored("usage: /integrate [create|use|groups|join|invite|leave|message|broadcast|status|tasks|task|history|pause|resume|disconnect]")
+	}
+}
+
+type scheduleMsg struct {
+	res integration.ScheduleResult
+	err error
+}
+
+func scheduleCmd(a *app.App, max int) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+		defer cancel()
+		res, err := a.ScheduleIntegrationTasks(ctx, max, 20)
+		return scheduleMsg{res: res, err: err}
 	}
 }

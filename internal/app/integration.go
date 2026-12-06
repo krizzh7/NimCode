@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/nimcode/nimcode/internal/agent"
 	"github.com/nimcode/nimcode/internal/integration"
 )
 
@@ -222,4 +223,34 @@ func (a *App) SetIntegrationGroupStatus(ctx context.Context, status string) erro
 		return err
 	}
 	return a.Integration.SetGroupStatus(ctx, g.ID, status)
+}
+
+// ScheduleIntegrationTasks executes ready tasks with isolated per-task agents
+// and bounded concurrency. When approvals are interactive, concurrency is
+// forced to 1 so a decision can never be routed to the wrong request.
+func (a *App) ScheduleIntegrationTasks(ctx context.Context, maxConcurrency, maxTasks int) (integration.ScheduleResult, error) {
+	g, err := a.CurrentIntegrationGroup(ctx)
+	if err != nil {
+		return integration.ScheduleResult{}, err
+	}
+	if !a.Perm.Auto() && maxConcurrency > 1 {
+		maxConcurrency = 1
+	}
+	exec := func(ctx context.Context, task integration.Task) (string, error) {
+		sub := agent.New(a.Provider, a.Exec, agent.ModeAgent, a.WS.Root)
+		sub.MaxSteps = a.Cfg.MaxSteps
+		sub.HistoryBudget = a.Cfg.HistoryBudget
+		sub.Metrics = a.Metrics
+		sub.ProjectInstructions = a.Agent.ProjectInstructions
+		sub.ProjectMemory = a.Agent.ProjectMemory
+		prompt := fmt.Sprintf("You are working on integration task %s: %s\n%s", task.ID, task.Title, task.Description)
+		var b strings.Builder
+		err := sub.Run(ctx, prompt, func(ev agent.Event) {
+			if ev.Kind == agent.EventText {
+				b.WriteString(ev.Text)
+			}
+		})
+		return b.String(), err
+	}
+	return a.Integration.Schedule(ctx, g.ID, exec, integration.ScheduleOptions{MaxConcurrency: maxConcurrency, MaxTasks: maxTasks}, nil)
 }

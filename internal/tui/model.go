@@ -90,6 +90,7 @@ type Model struct {
 	selectedTool    int
 	verifying       bool
 	benchmarking    bool
+	scheduling      bool
 	comparing       bool
 	memoryConfirmed int
 	memoryProposed  int
@@ -316,6 +317,19 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.activityAdd(fmt.Sprintf("benchmark: %d tasks", len(msg.result.Tasks)))
 			m.renderItems()
 			m.vp.GotoBottom()
+		}
+		return m, nil
+
+	case scheduleMsg:
+		m.scheduling = false
+		m.state = "idle"
+		if msg.err != nil {
+			m.errored(msg.err.Error())
+		}
+		if msg.res.Started > 0 {
+			m.notice(fmt.Sprintf("schedule finished: %d completed, %d failed, %d cancelled of %d started",
+				len(msg.res.Completed), len(msg.res.Failed), len(msg.res.Cancelled), msg.res.Started))
+			m.activityAdd(fmt.Sprintf("schedule: %d/%d completed", len(msg.res.Completed), msg.res.Started))
 		}
 		return m, nil
 
