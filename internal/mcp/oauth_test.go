@@ -5,12 +5,14 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -196,35 +198,6 @@ func TestAuthorizeFlow(t *testing.T) {
 	}
 }
 
-func TestAuthorizeRejectsBadState(t *testing.T) {
-	meta := &AuthServerMetadata{AuthorizationEndpoint: "https://auth.example/authorize", TokenEndpoint: "https://auth.example/token"}
-	ch := make(chan error, 1)
-	urlCh := make(chan string, 1)
-	go func() {
-		_, err := Authorize(context.Background(), meta, AuthorizeOptions{
-			ClientID: "client", Timeout: 5 * time.Second,
-			OnURL: func(u string) { urlCh <- u },
-		})
-		ch <- err
-	}()
-	authURL := <-urlCh
-	u, _ := url.Parse(authURL)
-	redirect := u.Query().Get("redirect_uri")
-	resp, err := http.Get(redirect + "?code=x&state=wrong")
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	select {
-	case err := <-ch:
-		if err == nil || !strings.Contains(err.Error(), "state") {
-			t.Fatalf("err: %v", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("flow did not finish")
-	}
-}
-
 func TestAuthorizeCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -255,5 +228,113 @@ func TestRegisterClient(t *testing.T) {
 	}
 	if _, err := RegisterClient(context.Background(), nil, &AuthServerMetadata{}, "http://x", nil); err == nil {
 		t.Fatal("missing registration endpoint accepted")
+	}
+}
+
+type authResult struct {
+	tok Token
+	err error
+}
+
+// startAuthorize runs Authorize and returns the presented URL and its result.
+func startAuthorize(t *testing.T, meta *AuthServerMetadata) (string, <-chan authResult) {
+	t.Helper()
+	ch := make(chan authResult, 1)
+	urlCh := make(chan string, 1)
+	go func() {
+		tok, err := Authorize(context.Background(), meta, AuthorizeOptions{
+			ClientID: "client", Timeout: 5 * time.Second,
+			OnURL: func(u string) { urlCh <- u },
+		})
+		ch <- authResult{tok, err}
+	}()
+	select {
+	case u := <-urlCh:
+		return u, ch
+	case <-time.After(5 * time.Second):
+		t.Fatal("authorization URL was never presented")
+		return "", nil
+	}
+}
+
+func TestAuthorizeRejectsBadState(t *testing.T) {
+	var exchanges atomic.Int32
+	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		exchanges.Add(1)
+		json.NewEncoder(w).Encode(Token{AccessToken: "must-not-be-issued"})
+	}))
+	defer tokenSrv.Close()
+	meta := &AuthServerMetadata{AuthorizationEndpoint: "https://auth.example/authorize", TokenEndpoint: tokenSrv.URL}
+	authURL, ch := startAuthorize(t, meta)
+	u, err := url.Parse(authURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	redirect := u.Query().Get("redirect_uri")
+	resp, err := http.Get(redirect + "?code=stolen&state=wrong")
+	if err != nil {
+		t.Fatalf("callback server returned no HTTP response: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("status %d body=%s", resp.StatusCode, body)
+	}
+	if !strings.Contains(string(body), "state") {
+		t.Fatalf("unhelpful rejection body: %s", body)
+	}
+	res := <-ch
+	if res.err == nil || !strings.Contains(res.err.Error(), "state") {
+		t.Fatalf("err: %v", res.err)
+	}
+	if exchanges.Load() != 0 || res.tok.AccessToken != "" {
+		t.Fatal("token exchange occurred for an invalid state")
+	}
+	// After the flow returns, the callback server must be shut down.
+	if resp2, err := http.Get(redirect); err == nil {
+		resp2.Body.Close()
+		t.Fatal("callback server is still listening after shutdown")
+	}
+}
+
+func TestAuthorizeCallbackErrors(t *testing.T) {
+	cases := []struct {
+		name  string
+		query func(state string) string
+		want  string
+	}{
+		{"missing state", func(string) string { return "code=x" }, "state"},
+		{"missing code", func(st string) string { return "state=" + url.QueryEscape(st) }, "code"},
+		{"provider error", func(st string) string {
+			return "state=" + url.QueryEscape(st) + "&error=access_denied&error_description=user+denied"
+		}, "access_denied"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var exchanges atomic.Int32
+			tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				exchanges.Add(1)
+				json.NewEncoder(w).Encode(Token{AccessToken: "must-not-be-issued"})
+			}))
+			defer tokenSrv.Close()
+			meta := &AuthServerMetadata{AuthorizationEndpoint: "https://auth.example/authorize", TokenEndpoint: tokenSrv.URL}
+			authURL, ch := startAuthorize(t, meta)
+			u, _ := url.Parse(authURL)
+			resp, err := http.Get(u.Query().Get("redirect_uri") + "?" + c.query(u.Query().Get("state")))
+			if err != nil {
+				t.Fatalf("no HTTP response: %v", err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusBadRequest {
+				t.Fatalf("status: %d", resp.StatusCode)
+			}
+			res := <-ch
+			if res.err == nil || !strings.Contains(res.err.Error(), c.want) {
+				t.Fatalf("err: %v", res.err)
+			}
+			if exchanges.Load() != 0 || res.tok.AccessToken != "" {
+				t.Fatal("token was exchanged for an invalid callback")
+			}
+		})
 	}
 }
