@@ -7,6 +7,8 @@ read from the environment only.
 |---|---|---|---|
 | NVIDIA NIM (default) | `nvidia` | `https://integrate.api.nvidia.com/v1` | `NVIDIA_API_KEY` |
 | OpenAI | `openai` | `https://api.openai.com/v1` | `OPENAI_API_KEY` |
+| Anthropic (native) | `anthropic` | `https://api.anthropic.com/v1` | `ANTHROPIC_API_KEY` |
+| Google Gemini (native) | `gemini` | `https://generativelanguage.googleapis.com/v1beta` | `GEMINI_API_KEY` |
 | OpenRouter | `openrouter` | `https://openrouter.ai/api/v1` | `OPENROUTER_API_KEY` |
 | Ollama | `ollama` | `http://127.0.0.1:11434/v1` | none |
 | Custom | `custom` | `--base-url` | `--api-key-env` |
@@ -15,6 +17,11 @@ read from the environment only.
 export NVIDIA_API_KEY="nvapi-..."
 nimcode --provider nvidia --model nvidia/nemotron-3.5-lightning-30b-a3b
 ```
+
+Anthropic and Gemini use native adapters (Messages and generateContent APIs)
+with streaming and tool calling. Model names change frequently, so these
+presets assume no model: pass `--model`. Structured-output translation for
+Gemini and Anthropic is not implemented and is reported as unsupported.
 
 ## Capability detection
 

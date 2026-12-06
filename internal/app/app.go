@@ -28,6 +28,7 @@ import (
 	"github.com/nimcode/nimcode/internal/project"
 	"github.com/nimcode/nimcode/internal/provider"
 	"github.com/nimcode/nimcode/internal/provider/anthropic"
+	"github.com/nimcode/nimcode/internal/provider/gemini"
 	"github.com/nimcode/nimcode/internal/provider/openai"
 	"github.com/nimcode/nimcode/internal/providers"
 	"github.com/nimcode/nimcode/internal/recovery"
@@ -250,6 +251,12 @@ func (a *App) resolveProvider(name string) (provider.Provider, error) {
 	if err != nil {
 		return nil, err
 	}
+	if name == "gemini" {
+		return gemini.New(gemini.Options{
+			Name: "gemini", BaseURL: preset.BaseURL, APIKey: key, KeyEnv: preset.KeyEnv,
+			Model: "", RequireKey: true, HTTP: &http.Client{Timeout: reqTimeout}, OnRetry: a.Metrics.AddRetry,
+		})
+	}
 	if name == "anthropic" {
 		// The stage supplies the model before the request is sent.
 		return anthropic.New(anthropic.Options{
@@ -304,6 +311,12 @@ func BuildProvider(cfg *config.Config, onRetry func(), keySource func() (string,
 	reqTimeout, err := cfg.RequestTimeoutDuration()
 	if err != nil {
 		return nil, err
+	}
+	if cfg.Provider == "gemini" {
+		return gemini.New(gemini.Options{
+			Name: "gemini", BaseURL: cfg.BaseURL, APIKey: key, KeyEnv: cfg.APIKeyEnv,
+			Model: cfg.Model, RequireKey: true, HTTP: &http.Client{Timeout: reqTimeout}, OnRetry: onRetry,
+		})
 	}
 	if cfg.Provider == "anthropic" {
 		return anthropic.New(anthropic.Options{
