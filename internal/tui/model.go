@@ -888,7 +888,7 @@ func (m *Model) composerHeight() int {
 	if lines > 6 {
 		lines = 6
 	}
-	return lines + 2 // border
+	return lines + 3 // border + hint footer
 }
 
 func (m *Model) sidebarWidth() int {
@@ -913,7 +913,11 @@ func (m *Model) headerView() string {
 	t := m.theme
 	tab := lipgloss.NewStyle().Foreground(lipgloss.Color(t.Accent2)).
 		Background(lipgloss.Color("#1A1030")).Bold(true).Padding(0, 1).Render("◆ NimCode")
-	ws := m.styles.Muted.Render("  " + shortPath(m.app.WS.Root))
+	wsText := shortPath(m.app.WS.Root)
+	if m.app.Session != nil && m.app.Session.Alias != "" {
+		wsText += "  ·  " + m.app.Session.Alias
+	}
+	ws := m.styles.Muted.Render("  " + wsText)
 	conn := "ready"
 	dot := m.styles.ToolOK.Render("●")
 	if m.streaming {
@@ -961,7 +965,20 @@ func (m *Model) composerView() string {
 	if m.focus == "conv" {
 		style = style.BorderForeground(lipgloss.Color(m.theme.Border))
 	}
-	return style.Render(m.input.View())
+	hint := "enter send · ctrl+j newline · tab complete/focus · / commands"
+	if strings.HasPrefix(strings.TrimSpace(m.input.Value()), "/") {
+		hint = m.commandHint()
+	}
+	meta := ""
+	if v := m.input.Value(); v != "" {
+		meta = fmt.Sprintf("  ·  %d chars · %d line(s)", len([]rune(v)), strings.Count(v, "\n")+1)
+	}
+	max := m.width - 8
+	if max < 20 {
+		max = 20
+	}
+	footer := m.styles.Muted.Render(truncate(hint+meta, max))
+	return style.Render(m.input.View() + "\n" + footer)
 }
 
 func (m *Model) statusView() string {
@@ -1202,7 +1219,7 @@ func (m *Model) renderReview(it chatItem, width int) string {
 		style = m.styles.Warn
 	}
 	var lines []string
-	lines = append(lines, m.styles.Accent.Bold(true).Render("Review")+" "+
+	lines = append(lines, m.styles.Accent.Bold(true).Render("REVIEW")+" "+
 		m.styles.Muted.Render(fmt.Sprintf("%d file(s), +%d -%d", rep.Files, rep.Added, rep.Removed)))
 	if len(rep.Findings) == 0 {
 		lines = append(lines, m.styles.ToolOK.Render("  no findings"))
