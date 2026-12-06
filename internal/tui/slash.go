@@ -104,6 +104,94 @@ func versionString() string { return version.Version }
 
 func commandNames() []string { return commands.Names() }
 
+// suggestion is one autocomplete entry.
+type suggestion struct {
+	value       string
+	description string
+}
+
+// refreshSuggestions recomputes command or argument suggestions from the
+// central registry.
+func (m *Model) refreshSuggestions() {
+	m.suggestOpen = false
+	m.suggestList = nil
+	m.suggestIndex = 0
+	val := m.input.Value()
+	if !strings.HasPrefix(val, "/") || m.palette.open || m.panel != "" || m.view != "" {
+		return
+	}
+	raw := strings.TrimPrefix(val, "/")
+	fields := strings.SplitN(raw, " ", 2)
+	name := strings.ToLower(fields[0])
+	var list []suggestion
+	if len(fields) == 1 {
+		for _, spec := range commands.Specs {
+			if name == "" || strings.HasPrefix(spec.Name, name) {
+				list = append(list, suggestion{value: "/" + spec.Name, description: spec.Help})
+			}
+		}
+		for _, spec := range commands.Specs {
+			if name != "" && !strings.HasPrefix(spec.Name, name) && strings.Contains(spec.Name, name) {
+				list = append(list, suggestion{value: "/" + spec.Name, description: spec.Help})
+			}
+		}
+	} else if spec, ok := commands.Lookup(name); ok {
+		prefix := strings.ToLower(strings.TrimSpace(fields[1]))
+		for _, arg := range usageArgs(spec.Usage) {
+			if prefix == "" || strings.HasPrefix(strings.ToLower(arg), prefix) {
+				list = append(list, suggestion{value: arg, description: "argument for /" + spec.Name})
+			}
+		}
+	}
+	if len(list) > 8 {
+		list = list[:8]
+	}
+	m.suggestList = list
+	m.suggestOpen = len(list) > 0
+}
+
+// usageArgs extracts real alternatives from a usage string such as
+// "/integrate [create|join]". Placeholders like <name> are ignored.
+func usageArgs(usage string) []string {
+	start := strings.Index(usage, "[")
+	end := strings.Index(usage, "]")
+	if start < 0 || end <= start {
+		return nil
+	}
+	var out []string
+	for _, part := range strings.Split(usage[start+1:end], "|") {
+		part = strings.TrimSpace(part)
+		if part == "" || strings.ContainsAny(part, "<>") {
+			continue
+		}
+		out = append(out, part)
+	}
+	return out
+}
+
+func (m *Model) moveSuggestion(delta int) {
+	if len(m.suggestList) == 0 {
+		return
+	}
+	m.suggestIndex = (m.suggestIndex + delta + len(m.suggestList)) % len(m.suggestList)
+}
+
+// acceptSuggestion completes the selected entry.
+func (m *Model) acceptSuggestion() {
+	if !m.suggestOpen || m.suggestIndex >= len(m.suggestList) {
+		return
+	}
+	chosen := m.suggestList[m.suggestIndex]
+	if strings.HasPrefix(chosen.value, "/") {
+		m.input.SetValue(chosen.value + " ")
+	} else {
+		fields := strings.SplitN(m.input.Value(), " ", 2)
+		m.input.SetValue(fields[0] + " " + chosen.value + " ")
+	}
+	m.input.CursorEnd()
+	m.refreshSuggestions()
+}
+
 // commandHint lists matching commands for the composer footer. It is derived
 // from the same registry that executes commands.
 func (m *Model) commandHint() string {

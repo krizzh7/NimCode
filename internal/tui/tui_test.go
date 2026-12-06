@@ -807,3 +807,56 @@ func TestComposerMetrics(t *testing.T) {
 		t.Fatal("character count missing")
 	}
 }
+
+func TestSlashSuggestionNavigation(t *testing.T) {
+	m, _ := testModel(t)
+	m = typeText(t, m, "/")
+	if !m.suggestOpen || len(m.suggestList) == 0 {
+		t.Fatal("typing / did not open suggestions")
+	}
+	m = typeText(t, m, "int")
+	found := false
+	for _, s := range m.suggestList {
+		if s.value == "/integrate" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("/integrate not suggested: %+v", m.suggestList)
+	}
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyTab})
+	if m.input.Value() != "/integrate " {
+		t.Fatalf("tab completion: %q", m.input.Value())
+	}
+}
+
+func TestArgumentSuggestions(t *testing.T) {
+	m, _ := testModel(t)
+	m = typeText(t, m, "/integrate ")
+	found := false
+	for _, s := range m.suggestList {
+		if s.value == "create" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("argument suggestions missing: %+v", m.suggestList)
+	}
+}
+
+func TestSuggestionEscapeAndNormalText(t *testing.T) {
+	m, _ := testModel(t)
+	m = typeText(t, m, "/")
+	if !m.suggestOpen {
+		t.Fatal("suggestions did not open")
+	}
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEsc})
+	if m.suggestOpen {
+		t.Fatal("escape did not dismiss suggestions")
+	}
+	m.input.SetValue("")
+	m = typeText(t, m, "hello")
+	if m.suggestOpen {
+		t.Fatal("suggestions opened for normal text")
+	}
+}
