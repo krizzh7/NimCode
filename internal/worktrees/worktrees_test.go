@@ -41,7 +41,7 @@ func TestCreateInspectRemove(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if wt.Branch != "nimcode/session-1" {
+	if wt.Branch != "nimcode/session-1" || !strings.HasPrefix(wt.Path, root) {
 		t.Fatalf("worktree: %+v", wt)
 	}
 	// Paths are canonical; build the expectation from the canonical root, not
