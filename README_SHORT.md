@@ -2,8 +2,8 @@
 
 **Intelligence. Engineering. Inside your terminal.**
 
-NimCode is a single-binary AI coding workstation for the terminal, written in
-Go. It plans, edits, executes, verifies, reviews, and remembers within one
+NimCode 4.0 is a single-binary AI coding workstation for the terminal, written
+in Go. It plans, edits, executes, verifies, reviews, and remembers within one
 workspace, with explicit permissions for anything that can change your machine.
 
 ```sh
