@@ -34,6 +34,12 @@ var Presets = map[string]Preset{
 		BaseURL: "https://api.openai.com/v1",
 		KeyEnv:  "OPENAI_API_KEY",
 	},
+	"anthropic": {
+		// Model names change; pass --model with a current model.
+		Model:   "",
+		BaseURL: "https://api.anthropic.com/v1",
+		KeyEnv:  "ANTHROPIC_API_KEY",
+	},
 	"openrouter": {
 		Model:   "openai/gpt-4o-mini",
 		BaseURL: "https://openrouter.ai/api/v1",
@@ -428,7 +434,7 @@ func normalizeTheme(theme string) string {
 func (c *Config) Validate() error {
 	var problems []string
 	if _, ok := Presets[c.Provider]; !ok {
-		problems = append(problems, fmt.Sprintf("provider %q is not one of nvidia, openai, openrouter, ollama, custom", c.Provider))
+		problems = append(problems, fmt.Sprintf("provider %q is not one of nvidia, openai, anthropic, openrouter, ollama, custom", c.Provider))
 	}
 	if c.Provider == "custom" && c.BaseURL == "" {
 		problems = append(problems, "custom provider requires base_url")

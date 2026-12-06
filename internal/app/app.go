@@ -27,6 +27,7 @@ import (
 	"github.com/nimcode/nimcode/internal/plugins"
 	"github.com/nimcode/nimcode/internal/project"
 	"github.com/nimcode/nimcode/internal/provider"
+	"github.com/nimcode/nimcode/internal/provider/anthropic"
 	"github.com/nimcode/nimcode/internal/provider/openai"
 	"github.com/nimcode/nimcode/internal/providers"
 	"github.com/nimcode/nimcode/internal/recovery"
@@ -244,6 +245,9 @@ func (a *App) resolveProvider(name string) (provider.Provider, error) {
 	if !ok {
 		return nil, fmt.Errorf("unknown provider preset %q", name)
 	}
+	if name == "anthropic" {
+		return nil, fmt.Errorf("per-stage anthropic routing is not supported; use the session provider or an OpenAI-compatible endpoint")
+	}
 	key := os.Getenv(preset.KeyEnv)
 	reqTimeout, err := a.Cfg.RequestTimeoutDuration()
 	if err != nil {
@@ -295,6 +299,13 @@ func BuildProvider(cfg *config.Config, onRetry func(), keySource func() (string,
 	reqTimeout, err := cfg.RequestTimeoutDuration()
 	if err != nil {
 		return nil, err
+	}
+	if cfg.Provider == "anthropic" {
+		return anthropic.New(anthropic.Options{
+			Name: "anthropic", BaseURL: cfg.BaseURL, APIKey: key, KeyEnv: cfg.APIKeyEnv,
+			Model: cfg.Model, RequireKey: true, HTTP: &http.Client{Timeout: reqTimeout},
+			OnRetry: onRetry,
+		})
 	}
 	return openai.New(openai.Options{
 		Name:       cfg.Provider,
