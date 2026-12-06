@@ -338,9 +338,8 @@ type Manager struct {
 
 // NewManager wraps an index with a token budget.
 func NewManager(idx *Index, budget int) *Manager {
-	if budget <= 0 {
-		budget = defaultBudget
-	}
+	// A zero budget means no NimCode-imposed limit. The model's own context
+	// window still applies.
 	return &Manager{Index: idx, Budget: budget, cache: map[string]cacheEntry{}}
 }
 
@@ -440,15 +439,21 @@ func (m *Manager) Pack(task string, pinned []string) ([]Snippet, int) {
 		if seenHash[h] {
 			continue
 		}
-		remaining := m.Budget - used
-		if remaining < 32 {
-			break
+		maxTokens := 0
+		if m.Budget > 0 {
+			remaining := m.Budget - used
+			if remaining < 32 {
+				break
+			}
+			maxTokens = remaining
+			if maxTokens > 2500 {
+				maxTokens = 2500
+			}
 		}
-		maxTokens := remaining
-		if maxTokens > 2500 {
-			maxTokens = 2500
+		content, truncated := text, false
+		if maxTokens > 0 {
+			content, truncated = truncateTokens(text, maxTokens)
 		}
-		content, truncated := truncateTokens(text, maxTokens)
 		tokens := estimateTokens(content)
 		if tokens < 8 {
 			continue
