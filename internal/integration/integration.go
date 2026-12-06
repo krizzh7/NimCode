@@ -327,6 +327,38 @@ func (s *Store) Send(ctx context.Context, groupID, from, to, kind, content strin
 	return m, nil
 }
 
+// MessagesSince returns messages addressed to a session (or broadcast) after
+// a cursor, excluding the session's own messages, oldest first.
+func (s *Store) MessagesSince(ctx context.Context, groupID string, since time.Time, forSession string, limit int) ([]Message, error) {
+	g, err := s.Group(ctx, groupID)
+	if err != nil {
+		return nil, err
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT id,group_id,sender,recipient,kind,content,created_at
+FROM integration_messages
+WHERE group_id=? AND sender != ? AND (recipient=? OR recipient='') AND created_at > ?
+ORDER BY created_at LIMIT ?`,
+		g.ID, forSession, forSession, ts(since), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Message
+	for rows.Next() {
+		var m Message
+		var created string
+		if err := rows.Scan(&m.ID, &m.GroupID, &m.From, &m.To, &m.Kind, &m.Content, &created); err != nil {
+			return nil, err
+		}
+		m.CreatedAt = parseTS(created)
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
 // Messages returns recent messages, oldest first.
 func (s *Store) Messages(ctx context.Context, groupID string, limit int) ([]Message, error) {
 	g, err := s.Group(ctx, groupID)

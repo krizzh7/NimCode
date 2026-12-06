@@ -317,6 +317,9 @@ func (a *App) Send(ctx context.Context, prompt string, em func(agent.Event)) err
 	if skillPrompt := a.takeSkillPrompt(); skillPrompt != "" {
 		runPrompt = skillPrompt + "\n\nUser request:\n" + prompt
 	}
+	if peerContext := a.integrationContext(ctx); peerContext != "" {
+		runPrompt = peerContext + "\n\n" + runPrompt
+	}
 	a.saveCheckpoint(ctx, prompt, "Running", "await the model response", continuity.TrustAgentProposed, em)
 	err := a.Agent.Run(ctx, runPrompt, wrapped)
 	finalState, finalNext := "Completed", "review the result"

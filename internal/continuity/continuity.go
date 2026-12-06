@@ -80,7 +80,9 @@ type SessionMemory struct {
 	Files         []string
 	LastState     string
 	NextAction    string
-	UpdatedAt     time.Time
+	// LastIntegrationAt is the cursor for peer-message injection.
+	LastIntegrationAt time.Time
+	UpdatedAt         time.Time
 }
 
 // Conflict is a contradiction between two checkpoints. Both are preserved.

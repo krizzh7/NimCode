@@ -35,9 +35,14 @@ func (a *App) saveCheckpoint(ctx context.Context, objective, state, next, trust 
 		}
 		return nil
 	}
-	_ = a.Continuity.SetSessionMemory(ctx, continuity.SessionMemory{
-		SessionID: id, Objective: objective, CurrentTask: state, NextAction: next,
-	})
+	mem, _ := a.Continuity.SessionMemory(ctx, id)
+	if mem == nil {
+		mem = &continuity.SessionMemory{SessionID: id}
+	}
+	mem.Objective = objective
+	mem.CurrentTask = state
+	mem.NextAction = next
+	_ = a.Continuity.SetSessionMemory(ctx, *mem)
 	return cp
 }
 
