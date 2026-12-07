@@ -1779,8 +1779,46 @@ func (m *Model) runIntegrate(args []string) {
 			fmt.Fprintf(&b, "  %s %-12s %-10s %s\n", act.CreatedAt.Local().Format("15:04:05"), act.SessionID, act.Action, act.Path)
 		}
 		m.notice(strings.TrimRight(b.String(), "\n"))
+	case "approve":
+		if len(rest) < 1 {
+			m.errored("usage: /integrate approve <plan-id>")
+			return
+		}
+		plan, err := m.app.ApproveIntegrationPlan(ctx, rest[0])
+		if err != nil {
+			m.errored(err.Error())
+		} else {
+			m.notice(fmt.Sprintf("approved plan %s version %d", plan.ID, plan.Version))
+		}
+	case "apply":
+		if len(rest) < 1 {
+			m.errored("usage: /integrate apply <plan-id>")
+			return
+		}
+		plan, err := m.app.ApplyIntegrationPlan(ctx, rest[0])
+		if err != nil {
+			m.errored(err.Error())
+		} else {
+			m.notice(fmt.Sprintf("plan %s is %s", plan.ID, plan.Status))
+		}
 	default:
-		m.errored("usage: /integrate [create|use|groups|join|invite|leave|message|broadcast|status|tasks|task|history|pause|resume|disconnect]")
+		// A session reference: /integrate <session> [--mode context|shared|worktree]
+		target := sub
+		mode := "context"
+		for i := 0; i < len(rest); i++ {
+			if rest[i] == "--mode" && i+1 < len(rest) {
+				mode = rest[i+1]
+			}
+		}
+		summary, err := m.app.IntegrateSession(ctx, target, mode)
+		if err != nil {
+			m.errored(err.Error())
+			if summary != "" {
+				m.notice(summary)
+			}
+		} else {
+			m.notice(summary)
+		}
 	}
 }
 
