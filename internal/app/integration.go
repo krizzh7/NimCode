@@ -293,3 +293,74 @@ func (a *App) integrationContext(ctx context.Context) string {
 	}
 	return strings.TrimRight(b.String(), "\n")
 }
+
+// InboxMessages lists peer messages addressed to the active session.
+func (a *App) InboxMessages(ctx context.Context, limit int) ([]integration.Message, error) {
+	if a.Integration == nil {
+		return nil, fmt.Errorf("integration store unavailable")
+	}
+	g, err := a.CurrentIntegrationGroup(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if a.Session == nil {
+		return nil, fmt.Errorf("no active session")
+	}
+	return a.Integration.Inbox(ctx, g.ID, a.Session.ID, limit)
+}
+
+// SharedProjectContext assembles a compact cross-session context package from
+// the integration group, peer messages, pending tasks, confirmed project
+// memory, and the active session. Session-local history stays separate.
+func (a *App) SharedProjectContext(ctx context.Context, budget int) string {
+	var items []continuity.ContextItem
+	if a.Integration != nil {
+		if g, err := a.CurrentIntegrationGroup(ctx); err == nil {
+			members, _ := a.IntegrationMembers(ctx)
+			var b strings.Builder
+			fmt.Fprintf(&b, "Integration group %s (%s), workspace %s\n", g.Name, g.Status, g.Workspace)
+			for _, mem := range members {
+				fmt.Fprintf(&b, "- member %s role=%s id=%s\n", mem.Alias, mem.Role, mem.SessionID)
+			}
+			items = append(items, continuity.ContextItem{Source: "integration-group", Text: b.String(), Priority: continuity.PriorityIntegration})
+			if a.Session != nil {
+				if msgs, err := a.Integration.Inbox(ctx, g.ID, a.Session.ID, 10); err == nil && len(msgs) > 0 {
+					var mb strings.Builder
+					for _, msg := range msgs {
+						to := msg.To
+						if to == "" {
+							to = "all"
+						}
+						fmt.Fprintf(&mb, "- %s → %s [%s] %s\n", msg.From, to, msg.Kind, msg.Content)
+					}
+					items = append(items, continuity.ContextItem{Source: "peer-messages", Text: mb.String(), Priority: continuity.PriorityIntegration})
+				}
+				if tasks, err := a.Integration.Tasks(ctx, g.ID); err == nil {
+					var tb strings.Builder
+					for _, task := range tasks {
+						if task.Status == "Completed" || task.Status == "Cancelled" {
+							continue
+						}
+						fmt.Fprintf(&tb, "- %s %-9s %s\n", task.ID, task.Status, task.Title)
+					}
+					if tb.Len() > 0 {
+						items = append(items, continuity.ContextItem{Source: "pending-tasks", Text: tb.String(), Priority: continuity.PriorityTask})
+					}
+				}
+			}
+		}
+	}
+	if a.Memory != nil {
+		if text, err := a.Memory.ContextText(ctx, 2000); err == nil && text != "" {
+			items = append(items, continuity.ContextItem{Source: "project-memory", Text: text, Priority: continuity.PriorityArchitecture})
+		}
+	}
+	if a.Session != nil {
+		items = append(items, continuity.ContextItem{Source: "active-session", Text: a.CurrentSession(), Priority: continuity.PrioritySession})
+	}
+	out, used := continuity.BuildContext(items, budget)
+	if out == "" {
+		return "no shared context available"
+	}
+	return fmt.Sprintf("%s\n\n(~%d context tokens)", out, used)
+}

@@ -21,6 +21,7 @@ import (
 	"github.com/nimcode/nimcode/internal/app"
 	"github.com/nimcode/nimcode/internal/permissions"
 	"github.com/nimcode/nimcode/internal/review"
+	"github.com/nimcode/nimcode/internal/sessions"
 	"github.com/nimcode/nimcode/internal/tools"
 	"github.com/nimcode/nimcode/internal/update"
 	"github.com/nimcode/nimcode/internal/version"
@@ -100,6 +101,9 @@ type Model struct {
 	memoryProposed  int
 
 	authCh       chan tea.Msg
+	pickerOpen   bool
+	pickerList   []sessions.Session
+	pickerIndex  int
 	view         string
 	viewOffset   int
 	worktreeSnap []worktrees.Worktree
@@ -438,6 +442,9 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.confirm != nil {
 		return m, m.handleConfirmKey(msg)
 	}
+	if m.pickerOpen {
+		return m, m.handlePickerKey(msg)
+	}
 	if m.panel != "" {
 		return m, m.handlePanelKey(msg)
 	}
@@ -464,6 +471,12 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 
 	switch msg.String() {
+	case "alt+n":
+		m.createSession()
+		return m, nil
+	case "alt+s":
+		m.openSessionPicker()
+		return m, nil
 	case "ctrl+c":
 		if m.streaming && m.cancel != nil {
 			m.cancel()
@@ -938,6 +951,9 @@ func (m *Model) View() string {
 	case m.panel != "":
 		m.hotspots = nil
 		main = lipgloss.Place(m.width, m.vp.Height, lipgloss.Center, lipgloss.Center, m.panelView())
+	case m.pickerOpen:
+		m.hotspots = nil
+		main = lipgloss.Place(m.width, m.vp.Height, lipgloss.Center, lipgloss.Center, m.pickerView())
 	}
 	composer := m.composerView()
 	status := m.statusView()
@@ -1045,7 +1061,11 @@ func (m *Model) headerView() string {
 	}
 	modelInfo := m.styles.Meta.Render(m.app.Cfg.Model+" · "+m.app.Cfg.Provider+" ") + dot + " " + m.styles.Meta.Render(conn)
 	ctrl := m.styles.Muted.Render("─  ") + m.styles.Accent.Render("□") + m.styles.Muted.Render("  ") + m.styles.ToolFail.Render("×")
-	left := tab + ws
+	newLabel := "+ New"
+	newX := lipgloss.Width(tab) + 2
+	m.addHotspot("header-new", newX, 0, newX+len(newLabel), 1, func() tea.Cmd { m.createSession(); return nil })
+	newAction := "  " + m.styles.Accent.Render(newLabel)
+	left := tab + newAction + ws
 	gap := m.width - lipgloss.Width(left) - lipgloss.Width(modelInfo) - lipgloss.Width(ctrl) - 2
 	if gap < 1 {
 		gap = 1

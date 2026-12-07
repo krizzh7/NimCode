@@ -737,6 +737,18 @@ func (m *Model) executeSlash(raw string) tea.Cmd {
 				m.notice("closed " + cmd.Args[1])
 			}
 
+		case "pause", "resume", "archive":
+			if len(cmd.Args) < 2 {
+				m.errored("usage: /session " + sub + " <alias-or-id>")
+				return nil
+			}
+			status := map[string]string{"pause": "paused", "resume": "active", "archive": "archived"}[sub]
+			if err := m.app.SetSessionStatus(ctx, cmd.Args[1], status); err != nil {
+				m.errored(err.Error())
+			} else {
+				m.notice(cmd.Args[1] + " is now " + status)
+			}
+
 		case "status":
 			m.notice(m.app.CurrentSession())
 
@@ -1415,6 +1427,8 @@ Keys
   ctrl+p           command palette
   ctrl+b           toggle sidebar
   shift+tab        cycle agent / plan / ask / review
+  alt+n            new session
+  alt+s            session switcher
   ctrl+o           expand/collapse tool cards
   ctrl+g           select the next tool card (diff navigation)
   tab              complete command / toggle focus
@@ -1721,8 +1735,46 @@ func (m *Model) runIntegrate(args []string) {
 			fmt.Fprintf(&b, "  %s %-12s %-10s %s\n", act.CreatedAt.Local().Format("15:04:05"), act.SessionID, act.Action, act.Path)
 		}
 		m.notice(strings.TrimRight(b.String(), "\n"))
+	case "approve":
+		if len(rest) < 1 {
+			m.errored("usage: /integrate approve <plan-id>")
+			return
+		}
+		plan, err := m.app.ApproveIntegrationPlan(ctx, rest[0])
+		if err != nil {
+			m.errored(err.Error())
+		} else {
+			m.notice(fmt.Sprintf("approved plan %s version %d", plan.ID, plan.Version))
+		}
+	case "apply":
+		if len(rest) < 1 {
+			m.errored("usage: /integrate apply <plan-id>")
+			return
+		}
+		plan, err := m.app.ApplyIntegrationPlan(ctx, rest[0])
+		if err != nil {
+			m.errored(err.Error())
+		} else {
+			m.notice(fmt.Sprintf("plan %s is %s", plan.ID, plan.Status))
+		}
 	default:
-		m.errored("usage: /integrate [create|use|groups|join|invite|leave|message|broadcast|status|tasks|task|history|pause|resume|disconnect]")
+		// A session reference: /integrate <session> [--mode context|shared|worktree]
+		target := sub
+		mode := "context"
+		for i := 0; i < len(rest); i++ {
+			if rest[i] == "--mode" && i+1 < len(rest) {
+				mode = rest[i+1]
+			}
+		}
+		summary, err := m.app.IntegrateSession(ctx, target, mode)
+		if err != nil {
+			m.errored(err.Error())
+			if summary != "" {
+				m.notice(summary)
+			}
+		} else {
+			m.notice(summary)
+		}
 	}
 }
 

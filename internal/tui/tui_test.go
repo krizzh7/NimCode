@@ -78,6 +78,7 @@ func testModel(t testing.TB) (*Model, *Approver) {
 		WS:          ws,
 		Perm:        permissions.NewEngine(),
 		Agent:       agent.New(&stubProvider{model: "fake-model"}, nil, agent.ModeAgent, dir),
+		Provider:    &stubProvider{model: "fake-model"},
 		Store:       store,
 		Session:     sess,
 		Metrics:     metrics.New(),
