@@ -900,3 +900,21 @@ func TestRunSummaryAndHistory(t *testing.T) {
 		t.Fatalf("/runs output: %q", last.text)
 	}
 }
+
+func TestComposerActivity(t *testing.T) {
+	m, _ := testModel(t)
+	m.streaming = true
+	m.state = "reasoning"
+	m.currentTool = "read_file"
+	if v := m.View(); !strings.Contains(v, "running read_file") {
+		t.Fatal("tool activity not shown")
+	}
+	m.currentTool = ""
+	if v := m.View(); !strings.Contains(v, "reasoning") {
+		t.Fatal("thinking state not shown")
+	}
+	m.approval = &permissions.Request{Tool: "write_file"}
+	if v := m.View(); !strings.Contains(v, "awaiting approval") {
+		t.Fatal("approval state not shown")
+	}
+}

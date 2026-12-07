@@ -102,17 +102,12 @@ func (m *Model) leftNavView(width, height, top int) string {
 
 // welcomeArt is an atmospheric moon-and-samurai scene drawn with block glyphs.
 var welcomeArt = []string{
-	`    ✦            ▄▄██████▄▄            ✦`,
-	`  ▄▄▄▄▄▄▄▄▄▄▄▄▄██████████████▄▄▄▄▄▄▄▄▄▄▄▄`,
-	`              ▀████████████████▀`,
-	`      ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄`,
-	`                  ▄▄███▄▄        ▄▄▄▄▄▄▄▄▄▄▄`,
-	`                 ██████████     █████████████`,
-	`                ▐██████████▌     ▀█████████▀`,
-	`                 ██████████        ███████`,
-	`                ▄██████████▄      ▄███████▄`,
-	`                 ▀███▀ ▀███▀        ▀█████▀`,
-	`        ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄`,
+	`   ✦      ███╗   ██╗`,
+	`          ████╗  ██║`,
+	`          ██╔██╗ ██║`,
+	`          ██║╚██╗██║`,
+	`          ██║ ╚████║`,
+	`          ╚═╝  ╚═══╝      ✦`,
 }
 
 // dashboardView is the cinematic welcome page shown before a conversation.
@@ -131,6 +126,11 @@ func (m *Model) dashboardView(width, height, top, leftW int) string {
 			}
 			add("  " + m.styles.Accent.Render(strings.TrimRight(line, " ")))
 		}
+		prompt := "❯_"
+		if m.pulse%2 == 1 {
+			prompt = "❯▊"
+		}
+		add("  " + m.styles.Accent.Render(prompt) + " " + m.styles.ToolOK.Render("●") + " " + m.styles.Muted.Render("NVIDIA NIM · default provider"))
 		add("")
 	}
 	dot := "●"

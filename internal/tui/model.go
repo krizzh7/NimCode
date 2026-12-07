@@ -97,6 +97,7 @@ type Model struct {
 	benchmarking    bool
 	scheduling      bool
 	runFinishing    bool
+	currentTool     string
 	comparing       bool
 	memoryConfirmed int
 	memoryProposed  int
@@ -160,9 +161,9 @@ func New(a *app.App, approver *Approver) *Model {
 	m.vp = viewport.New(80, 20)
 	m.vp.MouseWheelEnabled = true
 	m.input = textarea.New()
-	m.input.Placeholder = "Ask NimCode…  (/help for commands)"
-	m.input.Prompt = "› "
-	m.input.MaxHeight = 6
+	m.input.Placeholder = "Message NimCode…  (/help for commands)"
+	m.input.Prompt = "❯ "
+	m.input.MaxHeight = 8
 	m.input.CharLimit = 0
 	m.input.ShowLineNumbers = false
 	m.input.KeyMap.InsertNewline = key.NewBinding(key.WithKeys("ctrl+j", "alt+enter", "shift+enter"))
@@ -811,6 +812,7 @@ func (m *Model) handleAgentEvent(ev agent.Event) tea.Cmd {
 			m.items = append(m.items, chatItem{kind: "tool", call: &c, state: "running", at: time.Now()})
 			m.assistantIdx = -1
 			m.activityAdd("→ " + c.Name)
+			m.currentTool = c.Name
 			if m.runActive {
 				m.runTools++
 			}
@@ -830,6 +832,7 @@ func (m *Model) handleAgentEvent(ev agent.Event) tea.Cmd {
 				m.items[i].state = outcomeState(o)
 				break
 			}
+			m.currentTool = ""
 			m.toolTime += o.Result.Duration
 			if o.Err == nil {
 				m.toolOK++
@@ -865,6 +868,7 @@ func (m *Model) handleAgentEvent(ev agent.Event) tea.Cmd {
 	case agent.EventDone:
 		m.streaming = false
 		m.runFinishing = true
+		m.currentTool = ""
 		m.cancel = nil
 		m.state = string(ev.State)
 		m.activityAdd("done: " + m.state)
@@ -1229,24 +1233,48 @@ func (m *Model) handlePanelKey(msg tea.KeyMsg) tea.Cmd {
 }
 
 func (m *Model) composerView() string {
-	style := m.styles.Composer.Width(m.width - 4)
+	style := m.styles.Composer.Width(m.width-8).Padding(0, 2)
 	if m.focus == "conv" {
 		style = style.BorderForeground(lipgloss.Color(m.theme.Border))
 	}
-	hint := "enter send · ctrl+j newline · tab complete/focus · / commands"
-	if strings.HasPrefix(strings.TrimSpace(m.input.Value()), "/") {
+	var hint string
+	switch {
+	case m.streaming:
+		hint = m.activityText()
+	case strings.HasPrefix(strings.TrimSpace(m.input.Value()), "/"):
 		hint = m.commandHint()
+	default:
+		hint = "enter send · ctrl+j newline · tab complete/focus · / commands"
 	}
 	meta := ""
 	if v := m.input.Value(); v != "" {
 		meta = fmt.Sprintf("  ·  %d chars · %d line(s)", len([]rune(v)), strings.Count(v, "\n")+1)
 	}
-	max := m.width - 8
+	max := m.width - 12
 	if max < 20 {
 		max = 20
 	}
 	footer := m.styles.Muted.Render(truncate(hint+meta, max))
 	return style.Render(m.input.View() + "\n" + footer)
+}
+
+// activityText describes what the agent is actually doing right now.
+func (m *Model) activityText() string {
+	label := m.state
+	icon := m.spinner.View()
+	if m.currentTool != "" {
+		label = "running " + m.currentTool
+		icon = "⚙"
+	}
+	if m.approval != nil {
+		label = "awaiting approval"
+		icon = "⏸"
+	}
+	elapsed := ""
+	if m.runActive {
+		elapsed = " · " + time.Since(m.runStart).Round(time.Second).String()
+	}
+	return icon + " " + label + elapsed + " · ctrl+c cancels"
 }
 
 func (m *Model) statusView() string {
