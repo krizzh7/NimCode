@@ -45,7 +45,7 @@ func (a *App) SwitchSession(ctx context.Context, idOrAlias string) ([]conv.Messa
 	a.saved = len(msgs)
 	a.mu.Unlock()
 	a.Session = sess
-	if strings.TrimSpace(sess.Model) != "" {
+	if strings.TrimSpace(sess.Model) != "" && a.Provider != nil {
 		a.Provider.SetModel(sess.Model)
 		a.Cfg.Model = sess.Model
 	}
@@ -83,4 +83,9 @@ func (a *App) CurrentSession() string {
 		return "no active session"
 	}
 	return fmt.Sprintf("%s (%s) · %s · %s/%s", a.Session.Alias, a.Session.ID, a.Session.Status, a.Session.Provider, a.Session.Model)
+}
+
+// SetSessionStatus updates a session's lifecycle status.
+func (a *App) SetSessionStatus(ctx context.Context, idOrAlias, status string) error {
+	return a.Store.SetStatus(ctx, idOrAlias, status)
 }

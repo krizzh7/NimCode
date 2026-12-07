@@ -737,6 +737,18 @@ func (m *Model) executeSlash(raw string) tea.Cmd {
 				m.notice("closed " + cmd.Args[1])
 			}
 
+		case "pause", "resume", "archive":
+			if len(cmd.Args) < 2 {
+				m.errored("usage: /session " + sub + " <alias-or-id>")
+				return nil
+			}
+			status := map[string]string{"pause": "paused", "resume": "active", "archive": "archived"}[sub]
+			if err := m.app.SetSessionStatus(ctx, cmd.Args[1], status); err != nil {
+				m.errored(err.Error())
+			} else {
+				m.notice(cmd.Args[1] + " is now " + status)
+			}
+
 		case "status":
 			m.notice(m.app.CurrentSession())
 
@@ -1415,6 +1427,8 @@ Keys
   ctrl+p           command palette
   ctrl+b           toggle sidebar
   shift+tab        cycle agent / plan / ask / review
+  alt+n            new session
+  alt+s            session switcher
   ctrl+o           expand/collapse tool cards
   ctrl+g           select the next tool card (diff navigation)
   tab              complete command / toggle focus

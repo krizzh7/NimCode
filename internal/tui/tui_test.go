@@ -78,6 +78,7 @@ func testModel(t testing.TB) (*Model, *Approver) {
 		WS:          ws,
 		Perm:        permissions.NewEngine(),
 		Agent:       agent.New(&stubProvider{model: "fake-model"}, nil, agent.ModeAgent, dir),
+		Provider:    &stubProvider{model: "fake-model"},
 		Store:       store,
 		Session:     sess,
 		Metrics:     metrics.New(),
@@ -897,5 +898,30 @@ func TestRunSummaryAndHistory(t *testing.T) {
 	last := m.items[len(m.items)-1]
 	if !strings.Contains(last.text, "explain the parser") {
 		t.Fatalf("/runs output: %q", last.text)
+	}
+}
+
+func TestHeaderNewSessionAndPicker(t *testing.T) {
+	m, _ := testModel(t)
+	if !strings.Contains(m.View(), "+ New") {
+		t.Fatal("header does not offer + New")
+	}
+	h := findHotspot(t, m, "header-new")
+	m, _ = step(t, m, tea.MouseMsg{X: h.x0, Y: h.y0, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	if m.app.Session == nil || m.app.Session.Alias != "session-2" {
+		t.Fatalf("new session not created: %+v", m.app.Session)
+	}
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("s"), Alt: true})
+	if !m.pickerOpen || len(m.pickerList) != 2 {
+		t.Fatalf("picker: open=%v sessions=%d", m.pickerOpen, len(m.pickerList))
+	}
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyDown})
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+	if m.pickerOpen || m.app.Session.Alias != "session-1" {
+		t.Fatalf("switch failed: %q", m.app.Session.Alias)
+	}
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("n"), Alt: true})
+	if m.app.Session.Alias != "session-3" {
+		t.Fatalf("alias sequence: %q", m.app.Session.Alias)
 	}
 }
