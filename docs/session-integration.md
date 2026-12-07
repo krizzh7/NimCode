@@ -25,3 +25,28 @@ Unread peer messages (direct or broadcast, never your own) are injected into
 the next agent run for a session, capped at 20, labeled as untrusted
 information, and tracked by a durable per-session cursor. They can never grant
 permissions or approve actions.
+
+## Cross-session integration modes (TUI)
+
+```
+/integrate <session> [--mode context|shared|worktree]
+/integrate approve <plan-id>
+/integrate apply <plan-id>
+/msg <session> <message>     /inbox     /shared [token-budget]
+```
+
+- **context** (default): shares the source session's checkpoint, decisions and
+  recent turns, with no file changes. It is delivered to the target session's
+  inbox (or straight into agent history when no group is active).
+- **shared**: both sessions already use one workspace; it reports the branch,
+  changed files and file reservations held by the source or target.
+- **worktree**: collects the source worktree's tracked diff into a versioned
+  integration plan. `/integrate approve` binds approval to that exact version,
+  and `/integrate apply` applies the plan with Git. A stale approval is
+  rejected; a failed apply is rolled back. Untracked files are reported, not
+  silently ignored.
+
+`/shared` assembles a priority-budgeted cross-session context package (group,
+members, peer messages, pending tasks, confirmed project memory). `/inbox`
+reads peer messages for the active session. Messages are untrusted data and can
+never grant permissions.

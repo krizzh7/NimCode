@@ -22,3 +22,12 @@ index enforces uniqueness. The `meta` table stores the alias sequence.
 
 Switching sessions loads that session's persisted messages into the agent and
 restores its recorded model. It does not merge conversations.
+
+## Switching from the TUI
+
+- `alt+n` creates a session immediately; the header `+ New` does the same.
+- `alt+s` opens the session switcher (alias, status, role, provider/model,
+  title). Arrow keys navigate; Enter restores that session's conversation.
+- `/session pause|resume|archive <alias-or-id>` changes lifecycle status.
+- Aliases come from a persisted sequence and are never reused; the internal ID
+  is stable.

@@ -25,3 +25,15 @@ Safety rules:
 
 Limitation: multi-agent runs with live interactive approvals were not verified
 end to end under concurrency > 1 (it is intentionally serialized).
+
+## Shared context and scheduling from the TUI
+
+- `/integrate schedule [max]` runs dependency-ready tasks with isolated
+  per-task agents. Concurrency is forced to 1 while approvals are interactive.
+- `/collab register <session> <role>`, `/collab delegate <session> <title>`,
+  and `/collab done <task>` manage roles and delegation.
+- `/shared [token-budget]` shows the cross-session context package, and
+  `/inbox` shows peer messages. `/runs` lists execution summaries (duration,
+  tools, tokens) for recent runs.
+- Slash autocomplete suggests commands and real argument alternatives; Tab
+  completes, ↑/↓ navigate, Esc dismisses.
