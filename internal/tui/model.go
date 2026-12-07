@@ -98,6 +98,8 @@ type Model struct {
 	scheduling      bool
 	runFinishing    bool
 	currentTool     string
+	updateAvailable *update.Info
+	dismissedUpdate string
 	comparing       bool
 	memoryConfirmed int
 	memoryProposed  int
@@ -403,8 +405,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case updateMsg:
 		if msg.err == nil && msg.info.Newer {
-			m.notice(fmt.Sprintf("Update available: NimCode %s (you have %s)\n%s", msg.info.Latest, msg.info.Current, msg.info.URL))
+			info := msg.info
+			m.updateAvailable = &info
 		}
+		m.layout()
 		return m, nil
 
 	case tea.MouseMsg:
@@ -474,6 +478,12 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 
 	switch msg.String() {
+	case "alt+u":
+		if m.updateAvailable != nil {
+			m.dismissedUpdate = m.updateAvailable.Latest
+			m.layout()
+		}
+		return m, nil
 	case "alt+n":
 		m.createSession()
 		return m, nil
@@ -1096,7 +1106,11 @@ func (m *Model) View() string {
 	}
 	composer := m.composerView()
 	status := m.statusView()
-	parts := []string{header, main}
+	parts := []string{header}
+	if notice, n := m.updateNotice(); n > 0 {
+		parts = append(parts, notice)
+	}
+	parts = append(parts, main)
 	if m.suggestOpen {
 		parts = append(parts, m.suggestionView())
 	}
@@ -1116,6 +1130,9 @@ func (m *Model) layout() {
 	m.vp.Width = contentW
 	m.input.SetWidth(m.width - 6)
 	h := m.height - 1 - 1 - m.composerHeight() - m.suggestionHeight()
+	if m.updateAvailable != nil && m.updateAvailable.Latest != m.dismissedUpdate {
+		h--
+	}
 	if h < 3 {
 		h = 3
 	}
@@ -1128,6 +1145,20 @@ func (m *Model) composerHeight() int {
 		lines = 6
 	}
 	return lines + 3 // border + hint footer
+}
+
+// updateNotice renders the dismissable update strip when a newer release is
+// known. It is hidden once dismissed for that version.
+func (m *Model) updateNotice() (string, int) {
+	if m.updateAvailable == nil || m.updateAvailable.Latest == m.dismissedUpdate {
+		return "", 0
+	}
+	info := m.updateAvailable
+	text := fmt.Sprintf("✨ Update available: %s → %s   ·   run: nimcode update   ·   alt+u dismiss", info.Current, info.Latest)
+	if info.URL != "" {
+		text += "   ·   " + info.URL
+	}
+	return m.styles.Warn.Width(m.width).Render(truncate(text, m.width-2)), 1
 }
 
 func (m *Model) suggestionHeight() int {

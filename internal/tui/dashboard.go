@@ -154,6 +154,15 @@ func (m *Model) dashboardView(width, height, top, leftW int) string {
 	add("  " + m.styles.Muted.Render("Run commands. Manage your projects. Supercharge your workflow."))
 	add("")
 
+	// Vertically center the composition when there is room. Padding is added
+	// before the cards so recorded hotspot rows stay correct.
+	if height > len(lines)+4 {
+		pad := (height - (len(lines) + 4)) / 2
+		for i := 0; i < pad; i++ {
+			add("")
+		}
+	}
+
 	cards := []struct{ cmd, label string }{
 		{"/help", "Get started"},
 		{"/projects", "View projects"},

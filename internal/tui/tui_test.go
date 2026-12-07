@@ -679,20 +679,31 @@ func TestHoverElevation(t *testing.T) {
 	}
 }
 
-func TestUpdateNotice(t *testing.T) {
+func TestUpdateNotificationPanel(t *testing.T) {
 	m, _ := testModel(t)
-	m, _ = step(t, m, updateMsg{info: update.Info{Current: "3.2.0-dev", Latest: "9.9.9", URL: "https://example.com/rel", Newer: true}})
-	last := m.items[len(m.items)-1]
-	if last.kind != "notice" || !strings.Contains(last.text, "Update available") || !strings.Contains(last.text, "9.9.9") {
-		t.Fatalf("update notice: %+v", last)
+	m, _ = step(t, m, updateMsg{info: update.Info{Current: "3.2.0-dev", Latest: "4.0.0", URL: "https://example.com/rel", Newer: true}})
+	v := m.View()
+	for _, want := range []string{"Update available", "3.2.0-dev", "4.0.0", "nimcode update"} {
+		if !strings.Contains(v, want) {
+			t.Fatalf("update panel missing %q", want)
+		}
 	}
-	before := len(m.items)
-	m, _ = step(t, m, updateMsg{info: update.Info{Current: "3.2.0-dev", Latest: "3.1.0"}})
-	if len(m.items) != before {
-		t.Fatal("notice shown when no update is available")
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("u"), Alt: true})
+	if strings.Contains(m.View(), "Update available") {
+		t.Fatal("alt+u did not dismiss the panel")
+	}
+	// Re-delivery of the same version must not reappear.
+	m, _ = step(t, m, updateMsg{info: update.Info{Current: "3.2.0-dev", Latest: "4.0.0", Newer: true}})
+	if strings.Contains(m.View(), "Update available") {
+		t.Fatal("dismissed notification reappeared")
+	}
+	// No panel when up to date.
+	m2, _ := testModel(t)
+	m2, _ = step(t, m2, updateMsg{info: update.Info{Current: "4.0.0", Latest: "4.0.0"}})
+	if strings.Contains(m2.View(), "Update available") {
+		t.Fatal("panel shown when up to date")
 	}
 }
-
 func TestIntegrationAndContinuityViews(t *testing.T) {
 	m, _ := testModel(t)
 	m.openContinuityView()
