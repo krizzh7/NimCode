@@ -925,3 +925,15 @@ func TestHeaderNewSessionAndPicker(t *testing.T) {
 		t.Fatalf("alias sequence: %q", m.app.Session.Alias)
 	}
 }
+
+func TestMessagingCommandsWithoutIntegrationDoNotPanic(t *testing.T) {
+	m, _ := testModel(t)
+	for _, input := range []string{"/inbox", "/shared", "/msg session-2 hello"} {
+		m = typeText(t, m, input)
+		before := len(m.items)
+		m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+		if len(m.items) == before {
+			t.Fatalf("%q produced no output", input)
+		}
+	}
+}

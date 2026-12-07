@@ -861,6 +861,50 @@ func (m *Model) executeSlash(raw string) tea.Cmd {
 		}
 		m.notice(strings.TrimRight(b.String(), "\n"))
 
+	case "msg":
+		if len(cmd.Args) < 2 {
+			m.errored("usage: /msg <session> <message>")
+			return nil
+		}
+		ctx, cancel := m.bg()
+		defer cancel()
+		if _, err := m.app.SendIntegrationMessage(ctx, cmd.Args[0], "direct", strings.Join(cmd.Args[1:], " ")); err != nil {
+			m.errored(err.Error())
+		} else {
+			m.notice("message sent to " + cmd.Args[0])
+		}
+
+	case "inbox":
+		ctx, cancel := m.bg()
+		defer cancel()
+		msgs, err := m.app.InboxMessages(ctx, 20)
+		if err != nil {
+			m.errored(err.Error())
+			return nil
+		}
+		if len(msgs) == 0 {
+			m.notice("inbox is empty")
+			return nil
+		}
+		var b strings.Builder
+		for _, msg := range msgs {
+			to := msg.To
+			if to == "" {
+				to = "all"
+			}
+			fmt.Fprintf(&b, "  %s → %s [%s] %s\n", msg.From, to, msg.Kind, truncate(msg.Content, 80))
+		}
+		m.notice(strings.TrimRight(b.String(), "\n"))
+
+	case "shared":
+		budget := 2000
+		if len(cmd.Args) > 0 {
+			fmt.Sscanf(cmd.Args[0], "%d", &budget)
+		}
+		ctx, cancel := m.bg()
+		defer cancel()
+		m.notice(m.app.SharedProjectContext(ctx, budget))
+
 	case "resume":
 		m.runResume(cmd.Args)
 
