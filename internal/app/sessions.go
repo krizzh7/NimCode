@@ -85,7 +85,18 @@ func (a *App) CurrentSession() string {
 	return fmt.Sprintf("%s (%s) · %s · %s/%s", a.Session.Alias, a.Session.ID, a.Session.Status, a.Session.Provider, a.Session.Model)
 }
 
-// SetSessionStatus updates a session's lifecycle status.
+// SetSessionStatus updates a session's lifecycle status and keeps the active
+// in-memory session in sync.
 func (a *App) SetSessionStatus(ctx context.Context, idOrAlias, status string) error {
-	return a.Store.SetStatus(ctx, idOrAlias, status)
+	sess, err := a.Store.Find(ctx, idOrAlias)
+	if err != nil {
+		return err
+	}
+	if err := a.Store.SetStatus(ctx, sess.ID, status); err != nil {
+		return err
+	}
+	if a.Session != nil && a.Session.ID == sess.ID {
+		a.Session.Status = status
+	}
+	return nil
 }
