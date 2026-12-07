@@ -918,3 +918,15 @@ func TestComposerActivity(t *testing.T) {
 		t.Fatal("approval state not shown")
 	}
 }
+
+func TestLogoIsVisibleInNavigation(t *testing.T) {
+	m, _ := testModel(t)
+	if v := m.View(); !strings.Contains(v, "███╗") {
+		t.Fatal("NimCode monogram is not visible in the interface")
+	}
+	// It must still render in a shorter terminal on the dashboard.
+	m, _ = step(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
+	if v := m.View(); !strings.Contains(v, "███╗") {
+		t.Fatal("monogram missing at 80x24")
+	}
+}

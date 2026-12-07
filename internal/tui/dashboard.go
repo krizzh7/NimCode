@@ -37,13 +37,23 @@ func (m *Model) leftNavView(width, height, top int) string {
 		Background(lipgloss.Color("#241640")).Padding(0, 1)
 	idle := lipgloss.NewStyle().Foreground(lipgloss.Color(t.FG)).Padding(0, 1)
 
-	lines := []string{
-		"",
-		"  " + accent.Render("◆  N"),
-		"  " + m.styles.Brand.Render("NimCode"),
-		"  " + m.styles.Muted.Render("Code. Command. Create."),
-		"",
+	mark := []string{
+		`███╗   ██╗`,
+		`████╗  ██║`,
+		`██╔██╗ ██║`,
+		`██║╚██╗██║`,
+		`██║ ╚████║`,
+		`╚═╝  ╚═══╝`,
 	}
+	lines := []string{""}
+	for _, line := range mark {
+		lines = append(lines, "  "+accent.Render(line))
+	}
+	lines = append(lines,
+		"  "+m.styles.Brand.Render("NimCode"),
+		"  "+m.styles.Muted.Render("Code. Command. Create."),
+		"",
+	)
 	items := []struct{ id, label, cmd string }{
 		{"home", "⌂  Home", ""},
 		{"commands", "›_  Commands", "palette"},
@@ -117,7 +127,7 @@ func (m *Model) dashboardView(width, height, top, leftW int) string {
 	var lines []string
 	add := func(s string) { lines = append(lines, s) }
 
-	if height >= 30 && width >= 50 {
+	if height >= 16 && width >= 30 {
 		for _, a := range welcomeArt {
 			line := a
 			// Stars twinkle on alternating animation frames.
