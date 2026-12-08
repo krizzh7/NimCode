@@ -1,0 +1,46 @@
+  ◆ NimCode   + New  <ws>  ·  session-1                  fake-model · fake ● ready  ─  □  
+ ×                                                                                                                      
+                                 ✦      ███╗   ██╗                                              │ MODEL                 
+  ███╗   ██╗                            ████╗  ██║                                              │ fake-model            
+  ████╗  ██║                            ██╔██╗ ██║                                              │ PROVIDER              
+  ██╔██╗ ██║                            ██║╚██╗██║                                              │ fake                  
+  ██║╚██╗██║                            ██║ ╚████║                                              │ STATUS                
+  ██║ ╚████║                            ╚═╝  ╚═══╝      ✦                                       │ idle                  
+  ╚═╝  ╚═══╝                  ❯_ ● NVIDIA NIM · default provider                                │ MODE                  
+  NimCode                                                                                       │ agent  auto-appro…    
+  Code. Command. Create.      ◉ v4.0.0-dev  │  Ready                                            │ MEMORY                
+                                                                                                │ 0 confirmed · 0 p…    
+ ⌂  Home                      NimCode                                                           │ TOKENS                
+ ›_  Commands                 The Modern, Powerful CLI for Nim Developers.                      │ in 0  out 0           
+ ⚒  Tools                     Run commands. Manage your projects. Supercharge your workflow.    │ CONTEXT               
+ ◈  Sessions                                                                                    │ no usage yet          
+ ⚙  Settings                                                                                    │ capacity unknown      
+ ⓘ  About                                                                                       │ SPEED                 
+                                                                                                │ ttft 0s               
+                                                                                                │ 0.0 tok/s             
+  ▁▃▅▇▅▃▁ ▂▄▆█▆▄▂                                                                               │ SESSION               
+                                                                                                │ 0s                    
+  "Build faster.                                                                                │ WORKSPACE             
+  Think deeper."               /help  Get started                                               │ TestGoldenHome120…    
+  — NimCode                    /projects  View projects                                         │ index unavailable     
+                               /tools  Explore tools                                            │ GIT                   
+                               /run  Run anything                                               │ no repository         
+                                                                                                │ TOOLS                 
+                                                                                                │ 0 ok · 0 failed ·…    
+                                                                                                │                       
+                                                                                                │                       
+                                                                                                │                       
+                                                                                                │                       
+                                                                                                │                       
+                                                                                                │                       
+╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮      
+│  ❯ Message NimCode…  (/help for commands)                                                                      │      
+│  ❯                                                                                                             │      
+│  ❯                                                                                                             │      
+│  ❯                                                                                                             │      
+│  ❯                                                                                                             │      
+│  ❯                                                                                                             │      
+│  enter send · ctrl+j newline · tab complete/focus · / commands                                                 │      
+│  fake · fake-model   ·   ↵ send                                                                                │      
+╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯      
+ ● Ready │ fake │ fake-model │ ctrl+p commands                                       <ws> 
