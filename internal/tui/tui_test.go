@@ -815,8 +815,12 @@ func TestHeaderShowsSessionAlias(t *testing.T) {
 func TestComposerMetrics(t *testing.T) {
 	m, _ := testModel(t)
 	m = typeText(t, m, "hello")
-	if !strings.Contains(m.View(), "5 chars") {
+	v := m.View()
+	if !strings.Contains(v, "5 chars") {
 		t.Fatal("character count missing")
+	}
+	if !strings.Contains(v, "fake-model") || !strings.Contains(v, "↵ send") {
+		t.Fatal("model line missing")
 	}
 }
 

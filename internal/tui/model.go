@@ -1147,7 +1147,7 @@ func (m *Model) composerHeight() int {
 	if lines > 6 {
 		lines = 6
 	}
-	return lines + 3 // border + hint footer
+	return lines + 4 // border + hint footer + model line
 }
 
 // updateNotice renders the dismissable update strip when a newer release is
@@ -1295,7 +1295,9 @@ func (m *Model) composerView() string {
 		max = 20
 	}
 	footer := m.styles.Muted.Render(truncate(hint+meta, max))
-	return style.Render(m.input.View() + "\n" + footer)
+	modelLine := m.styles.Muted.Render(m.app.Cfg.Provider+" · "+m.app.Cfg.Model) +
+		m.styles.Muted.Render("   ·   ↵ send")
+	return style.Render(m.input.View() + "\n" + footer + "\n" + modelLine)
 }
 
 // activityText describes what the agent is actually doing right now.
@@ -1371,6 +1373,9 @@ func (m *Model) sidebarView(width, height int) string {
 		m.styles.SideLabel.Render("MODE"),
 		m.val(modeLabel(m.app.Agent.GetMode())+"  auto-approve "+auto, width),
 		"",
+		m.styles.SideLabel.Render("MEMORY"),
+		m.val(fmt.Sprintf("%d confirmed · %d proposed", m.memoryConfirmed, m.memoryProposed), width),
+		"",
 		m.styles.SideLabel.Render("TOKENS"),
 		m.val(fmt.Sprintf("in %d  out %d", m.usageIn, m.usageOut), width),
 		m.styles.SideLabel.Render("CONTEXT"),
@@ -1402,8 +1407,6 @@ func (m *Model) sidebarView(width, height int) string {
 		"",
 		m.styles.SideLabel.Render("TOOLS"),
 		m.val(fmt.Sprintf("%d ok · %d failed · %s", m.toolOK, m.toolFail, m.toolTime.Round(time.Millisecond)), width),
-		m.styles.SideLabel.Render("MEMORY"),
-		m.val(fmt.Sprintf("%d confirmed · %d proposed", m.memoryConfirmed, m.memoryProposed), width),
 	}
 	if m.reviewCount > 0 {
 		lines = append(lines,
@@ -1420,6 +1423,17 @@ func (m *Model) sidebarView(width, height int) string {
 		for _, act := range m.activity[start:] {
 			lines = append(lines, m.val(act, width))
 		}
+	}
+	if len(lines) > height {
+		// Drop spacing before dropping information.
+		compact := make([]string, 0, len(lines))
+		for _, line := range lines {
+			if strings.TrimSpace(line) == "" {
+				continue
+			}
+			compact = append(compact, line)
+		}
+		lines = compact
 	}
 	if len(lines) > height {
 		lines = lines[:height]
