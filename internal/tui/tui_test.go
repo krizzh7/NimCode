@@ -941,3 +941,103 @@ func TestLogoIsVisibleInNavigation(t *testing.T) {
 		t.Fatal("monogram missing at 80x24")
 	}
 }
+
+func TestContextMetricUnknownCapacity(t *testing.T) {
+	if got := contextUsage(500, 0); strings.Contains(got, "/") || !strings.Contains(got, "500") {
+		t.Fatalf("unknown capacity rendered as a ratio: %q", got)
+	}
+	if got := contextUsage(0, 0); got != "no usage yet" {
+		t.Fatalf("empty usage: %q", got)
+	}
+	if got := contextUsage(500, 1000); got != "500 / 1000" {
+		t.Fatalf("known capacity: %q", got)
+	}
+	m, _ := testModel(t)
+	m.app.Metrics.SetBudget(0)
+	m.app.Metrics.SetContextTokens(500)
+	v := m.View()
+	if strings.Contains(v, "500/0") || strings.Contains(v, "500 / 0") {
+		t.Fatal("invalid used/0 ratio rendered")
+	}
+	if !strings.Contains(v, "capacity unknown") {
+		t.Fatal("unknown capacity is not labeled")
+	}
+}
+
+func TestResponsiveWidths(t *testing.T) {
+	m, _ := testModel(t)
+	for _, tc := range []struct{ width, lmin, lmax, rmin, rmax int }{
+		{80, 0, 0, 0, 0},
+		{100, 18, 30, 24, 38},
+		{120, 18, 30, 24, 38},
+		{160, 18, 30, 24, 38},
+	} {
+		m.width = tc.width
+		l, r := m.leftNavWidth(), m.sidebarWidth()
+		if l < tc.lmin || l > tc.lmax || r < tc.rmin || r > tc.rmax {
+			t.Fatalf("width %d: left=%d right=%d", tc.width, l, r)
+		}
+		if l+r >= tc.width {
+			t.Fatalf("width %d: panels consume the terminal (%d+%d)", tc.width, l, r)
+		}
+	}
+}
+
+func TestErrorClassificationAndPanel(t *testing.T) {
+	cases := map[string]string{
+		"provider returned HTTP 401: unauthorized": "Authentication",
+		"HTTP 429 rate limit exceeded":             "Rate limited",
+		"maximum context length exceeded":          "Context limit",
+		"context deadline exceeded":                "timed out",
+		"dial tcp: connection refused":             "Network",
+		"model not found (404)":                    "Model or endpoint",
+		"weird internal failure":                   "Execution failed",
+	}
+	for text, want := range cases {
+		title, cause, action := classifyError(text)
+		if !strings.Contains(title, want) {
+			t.Fatalf("%q classified as %q, want %q", text, title, want)
+		}
+		if cause != text || action == "" {
+			t.Fatalf("classification lost detail for %q: %q %q", text, cause, action)
+		}
+	}
+	m, _ := testModel(t)
+	m.items = []chatItem{{kind: "error", text: "provider returned HTTP 401: unauthorized"}}
+	m.renderItems()
+	v := m.View()
+	if !strings.Contains(v, "Authentication failed") || !strings.Contains(v, "Suggested action") {
+		t.Fatal("error panel not rendered with an action")
+	}
+}
+
+func TestStatusBarStates(t *testing.T) {
+	m, _ := testModel(t)
+	if v := m.View(); !strings.Contains(v, "Ready") {
+		t.Fatal("idle state missing")
+	}
+	m.streaming = true
+	m.runActive = true
+	m.runStart = time.Now().Add(-3 * time.Second)
+	m.runTools = 2
+	v := m.View()
+	if !strings.Contains(v, "Working") || !strings.Contains(v, "2 tools") {
+		t.Fatal("working state missing tool count")
+	}
+	m.streaming = false
+	m.lastError = true
+	m.state = "failed"
+	if v := m.View(); !strings.Contains(v, "Failed") {
+		t.Fatal("failed state missing")
+	}
+}
+
+func TestSessionsNavOpensPicker(t *testing.T) {
+	m, _ := testModel(t)
+	_ = m.View()
+	h := findHotspot(t, m, "nav-sessions")
+	m, _ = step(t, m, tea.MouseMsg{X: h.x0, Y: h.y0, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	if !m.pickerOpen {
+		t.Fatal("sessions navigation did not open the picker")
+	}
+}

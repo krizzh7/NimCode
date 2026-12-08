@@ -54,6 +54,15 @@ func ThemeByName(name string) Theme {
 	return Themes[0]
 }
 
+// bgStyle starts a style with the theme background when one is defined.
+func bgStyle(t Theme) lipgloss.Style {
+	st := lipgloss.NewStyle()
+	if t.BG != "" {
+		st = st.Background(color(t.BG))
+	}
+	return st
+}
+
 func color(c string) lipgloss.Color {
 	if c == "" {
 		return lipgloss.Color("0")
@@ -101,22 +110,22 @@ type Styles struct {
 // NewStyles builds the style set for a theme.
 func NewStyles(t Theme) Styles {
 	s := Styles{Theme: t}
-	s.Header = lipgloss.NewStyle().Foreground(color(t.FG)).Padding(0, 1)
+	s.Header = bgStyle(t).Foreground(color(t.FG)).Padding(0, 1)
 	s.Brand = lipgloss.NewStyle().Foreground(color(t.Accent)).Bold(true)
 	s.Tagline = lipgloss.NewStyle().Foreground(color(t.Muted)).Italic(true)
 	s.Meta = lipgloss.NewStyle().Foreground(color(t.Muted))
-	s.Sidebar = lipgloss.NewStyle().Border(lipgloss.RoundedBorder(), false, false, false, true).
+	s.Sidebar = bgStyle(t).Border(lipgloss.RoundedBorder(), false, false, false, true).
 		BorderForeground(color(t.Border)).Padding(0, 1)
 	s.SideLabel = lipgloss.NewStyle().Foreground(color(t.Muted))
 	s.SideValue = lipgloss.NewStyle().Foreground(color(t.FG))
-	s.StatusBar = lipgloss.NewStyle().Foreground(color(t.Muted)).Padding(0, 1)
+	s.StatusBar = bgStyle(t).Foreground(color(t.Muted)).Padding(0, 1)
 	s.StatusKey = lipgloss.NewStyle().Foreground(color(t.Accent))
 	s.UserLabel = lipgloss.NewStyle().Foreground(color(t.User)).Bold(true)
 	s.User = lipgloss.NewStyle().Foreground(color(t.FG))
 	s.Assistant = lipgloss.NewStyle().Foreground(color(t.Assistant))
 	s.Notice = lipgloss.NewStyle().Foreground(color(t.Muted)).Italic(true)
 	s.Error = lipgloss.NewStyle().Foreground(color(t.Error))
-	s.ToolCard = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(color(t.Border)).Padding(0, 1)
+	s.ToolCard = bgStyle(t).Border(lipgloss.RoundedBorder()).BorderForeground(color(t.Border)).Padding(0, 1)
 	s.ToolName = lipgloss.NewStyle().Foreground(color(t.Tool)).Bold(true)
 	s.ToolOK = lipgloss.NewStyle().Foreground(color(t.Success))
 	s.ToolFail = lipgloss.NewStyle().Foreground(color(t.Error))
@@ -125,12 +134,12 @@ func NewStyles(t Theme) Styles {
 	s.DiffDel = lipgloss.NewStyle().Foreground(color(t.Error))
 	s.DiffHunk = lipgloss.NewStyle().Foreground(color(t.Accent2))
 	s.DiffMeta = lipgloss.NewStyle().Foreground(color(t.Muted))
-	s.Composer = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(color(t.Accent)).Padding(0, 1)
-	s.Palette = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(color(t.Accent)).
+	s.Composer = bgStyle(t).Border(lipgloss.RoundedBorder()).BorderForeground(color(t.Accent)).Padding(0, 1)
+	s.Palette = bgStyle(t).Border(lipgloss.RoundedBorder()).BorderForeground(color(t.Accent)).
 		Padding(1, 2).Width(64)
 	s.PaletteSel = lipgloss.NewStyle().Foreground(color(t.BG)).Background(color(t.Accent)).Bold(true)
 	s.PaletteKey = lipgloss.NewStyle().Foreground(color(t.Muted))
-	s.Approval = lipgloss.NewStyle().Border(lipgloss.DoubleBorder()).BorderForeground(color(t.Warn)).Padding(1, 2)
+	s.Approval = bgStyle(t).Border(lipgloss.DoubleBorder()).BorderForeground(color(t.Warn)).Padding(1, 2)
 	s.Warn = lipgloss.NewStyle().Foreground(color(t.Warn))
 	s.Accent = lipgloss.NewStyle().Foreground(color(t.Accent))
 	s.Muted = lipgloss.NewStyle().Foreground(color(t.Muted))

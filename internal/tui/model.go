@@ -162,6 +162,9 @@ func New(a *app.App, approver *Approver) *Model {
 	}
 	m.vp = viewport.New(80, 20)
 	m.vp.MouseWheelEnabled = true
+	if th.BG != "" {
+		m.vp.Style = lipgloss.NewStyle().Background(color(th.BG))
+	}
 	m.input = textarea.New()
 	m.input.Placeholder = "Message NimCode…  (/help for commands)"
 	m.input.Prompt = "❯ "
@@ -1194,11 +1197,17 @@ func (m *Model) sidebarWidth() int {
 	if !m.sidebarOn || m.width < 84 {
 		return 0
 	}
-	w := 34
-	if m.width < 110 {
-		w = 28
+	return clamp(m.width*20/100, 24, 38)
+}
+
+func clamp(v, lo, hi int) int {
+	if v < lo {
+		return lo
 	}
-	return w
+	if v > hi {
+		return hi
+	}
+	return v
 }
 
 func (m *Model) toggleSidebar() {
@@ -1309,47 +1318,30 @@ func (m *Model) activityText() string {
 }
 
 func (m *Model) statusView() string {
-	state := m.state
-	if m.streaming {
-		state = m.spinner.View() + " " + state
-	}
-	left := m.styles.Accent.Render(" "+state+" ") + m.styles.Meta.Render("│ "+m.focus+" focus") + m.styles.Muted.Render(" │ v"+version.Version)
-	if m.selectedTool >= 0 {
-		pos := 0
-		for i, idx := range m.toolIndexes() {
-			if idx == m.selectedTool {
-				pos = i + 1
-			}
+	var left string
+	switch {
+	case m.streaming:
+		elapsed := ""
+		if m.runActive {
+			elapsed = time.Since(m.runStart).Round(time.Second).String()
 		}
-		left += m.styles.Warn.Render(fmt.Sprintf(" │ tool %d/%d", pos, len(m.toolIndexes())))
+		left = m.styles.Accent.Render("◉ Working") +
+			m.styles.Meta.Render(fmt.Sprintf(" │ %s │ %d tools │ ctrl+c cancel", elapsed, m.runTools))
+	case m.lastError:
+		left = m.styles.ToolFail.Render("✗ Failed") + m.styles.Meta.Render(" │ "+m.state)
+	default:
+		left = m.styles.ToolOK.Render("● Ready") +
+			m.styles.Meta.Render(" │ "+m.app.Cfg.Provider+" │ "+m.app.Cfg.Model+" │ ctrl+p commands")
 	}
-	ws := shortPath(m.app.WS.Root)
-	right := ""
+	right := shortPath(m.app.WS.Root)
 	if m.gitBranch != "" {
-		right = m.gitBranch
-		if m.changed > 0 {
-			right += fmt.Sprintf(" ±%d", m.changed)
-		}
-		right += "  "
+		right = m.gitBranch + " │ " + right
 	}
-	snap := m.app.Metrics.Snapshot()
-	ctxText := ""
-	if snap.ContextBudget > 0 {
-		ctxText = fmt.Sprintf("ctx %.0f%% · ", float64(snap.ContextTokens)/float64(snap.ContextBudget)*100)
-	} else if snap.ContextTokens > 0 {
-		ctxText = fmt.Sprintf("ctx %d · ", snap.ContextTokens)
-	}
-	right += fmt.Sprintf("%s%s · %dMB", ctxText, ws, m.memMB)
-	hints := "  ctrl+p commands · ctrl+o tools · tab focus · /help"
-	if m.width < 110 {
-		hints = ""
-	}
-	line := left + m.styles.Meta.Render(hints)
-	gap := m.width - lipgloss.Width(line) - lipgloss.Width(right) - 2
+	gap := m.width - lipgloss.Width(left) - lipgloss.Width(right) - 2
 	if gap < 1 {
 		gap = 1
 	}
-	return m.styles.StatusBar.Width(m.width).Render(line + strings.Repeat(" ", gap) + m.styles.Muted.Render(right))
+	return m.styles.StatusBar.Width(m.width).Render(left + strings.Repeat(" ", gap) + m.styles.Muted.Render(right))
 }
 
 func shortPath(p string) string {
@@ -1363,10 +1355,6 @@ func shortPath(p string) string {
 // sidebarView renders the information panel.
 func (m *Model) sidebarView(width, height int) string {
 	snap := m.app.Metrics.Snapshot()
-	ctxPct := 0.0
-	if snap.ContextBudget > 0 {
-		ctxPct = float64(snap.ContextTokens) / float64(snap.ContextBudget) * 100
-	}
 	auto := "off"
 	if m.app.Perm.Auto() {
 		auto = "on"
@@ -1386,8 +1374,8 @@ func (m *Model) sidebarView(width, height int) string {
 		m.styles.SideLabel.Render("TOKENS"),
 		m.val(fmt.Sprintf("in %d  out %d", m.usageIn, m.usageOut), width),
 		m.styles.SideLabel.Render("CONTEXT"),
-		m.val(fmt.Sprintf("%d/%d", snap.ContextTokens, snap.ContextBudget), width),
-		m.styles.Accent.Render(gauge(ctxPct, 10)),
+		m.val(contextUsage(snap.ContextTokens, snap.ContextBudget), width),
+		contextGauge(m, snap.ContextTokens, snap.ContextBudget),
 		"",
 		m.styles.SideLabel.Render("SPEED"),
 		m.val(fmt.Sprintf("ttft %s", snap.TTFT.Round(time.Millisecond)), width),
@@ -1502,7 +1490,7 @@ func (m *Model) renderItem(i int) string {
 	case "notice":
 		return m.styles.Notice.Width(w).Render(it.text)
 	case "error":
-		return m.styles.Error.Width(w).Render("✗ " + it.text)
+		return m.renderError(it.text, w)
 	case "tool":
 		return m.renderTool(it, w, i == m.selectedTool)
 	case "review":
@@ -1538,6 +1526,38 @@ func (m *Model) renderComparison(it chatItem, width int) string {
 		b.WriteString(m.styles.Muted.Render("no results") + "\n")
 	}
 	return m.styles.Palette.Width(width - 4).Render(strings.TrimRight(b.String(), "\n"))
+}
+
+// classifyError turns a raw failure into a title, cause, and action.
+func classifyError(text string) (title, cause, action string) {
+	low := strings.ToLower(text)
+	switch {
+	case strings.Contains(low, "401"), strings.Contains(low, "unauthorized"), strings.Contains(low, "api key"), strings.Contains(low, "authentication"):
+		return "Authentication failed", text, "Check the provider API key and configuration (nimcode config)."
+	case strings.Contains(low, "429"), strings.Contains(low, "rate limit"):
+		return "Rate limited", text, "Wait and retry, or switch to a fallback model."
+	case strings.Contains(low, "context") && (strings.Contains(low, "window") || strings.Contains(low, "length") || strings.Contains(low, "token")):
+		return "Context limit reached", text, "Run /compact or lower context_budget."
+	case strings.Contains(low, "timeout"), strings.Contains(low, "deadline"):
+		return "Request timed out", text, "Retry, or check network and provider status."
+	case strings.Contains(low, "no such host"), strings.Contains(low, "connection refused"), strings.Contains(low, "network"):
+		return "Network error", text, "Check connectivity and the provider base URL."
+	case strings.Contains(low, "404"), strings.Contains(low, "model not found"), strings.Contains(low, "unknown model"):
+		return "Model or endpoint unavailable", text, "Check the model name and provider endpoint (/model)."
+	default:
+		return "Execution failed", text, "Inspect the details or retry the request."
+	}
+}
+
+func (m *Model) renderError(text string, width int) string {
+	title, cause, action := classifyError(text)
+	var b strings.Builder
+	b.WriteString(m.styles.Error.Bold(true).Render(title) + "\n\n")
+	b.WriteString(m.styles.Muted.Render("Cause") + "\n")
+	b.WriteString(m.styles.Assistant.Width(width-6).Render(truncate(cause, 400)) + "\n\n")
+	b.WriteString(m.styles.Muted.Render("Suggested action") + "\n")
+	b.WriteString(m.styles.Accent.Width(width - 6).Render(action))
+	return m.styles.ToolCard.BorderForeground(lipgloss.Color(m.theme.Error)).Width(width - 4).Render(b.String())
 }
 
 func (m *Model) renderReview(it chatItem, width int) string {
@@ -1723,6 +1743,25 @@ func limitLines(s string, n int) string {
 		return s
 	}
 	return strings.Join(lines[:n], "\n") + fmt.Sprintf("\n… %d more lines", len(lines)-n)
+}
+
+// contextUsage never renders an invalid "used / 0" ratio.
+func contextUsage(used, capacity int) string {
+	switch {
+	case capacity > 0:
+		return fmt.Sprintf("%d / %d", used, capacity)
+	case used > 0:
+		return fmt.Sprintf("%d tokens", used)
+	default:
+		return "no usage yet"
+	}
+}
+
+func contextGauge(m *Model, used, capacity int) string {
+	if capacity <= 0 {
+		return m.styles.Muted.Render("capacity unknown")
+	}
+	return m.styles.Accent.Render(gauge(float64(used)/float64(capacity)*100, 10))
 }
 
 func gauge(pct float64, width int) string {

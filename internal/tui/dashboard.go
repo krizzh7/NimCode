@@ -24,7 +24,7 @@ func (m *Model) leftNavWidth() int {
 	if m.width < 100 {
 		return 0
 	}
-	return 22
+	return clamp(m.width*24/100, 18, 30)
 }
 
 // leftNavView renders the branded navigation column.
@@ -58,6 +58,7 @@ func (m *Model) leftNavView(width, height, top int) string {
 		{"home", "⌂  Home", ""},
 		{"commands", "›_  Commands", "palette"},
 		{"tools", "⚒  Tools", "/tools"},
+		{"sessions", "◈  Sessions", "picker"},
 		{"settings", "⚙  Settings", "settings"},
 		{"about", "ⓘ  About", "about"},
 	}
@@ -79,6 +80,9 @@ func (m *Model) leftNavView(width, height, top int) string {
 				m.panel = ""
 				m.vp.GotoTop()
 				m.statusMsg = "home"
+				return nil
+			case "picker":
+				m.openSessionPicker()
 				return nil
 			case "palette":
 				m.palette.open = true
