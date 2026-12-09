@@ -111,7 +111,15 @@ func (m *Model) leftNavView(width, height, top int) string {
 	if len(lines) > height {
 		lines = lines[:height]
 	}
-	return lipgloss.NewStyle().Width(width).Height(height).Render(strings.Join(lines, "\n"))
+	return lipgloss.NewStyle().Width(width).Height(height).
+		Background(surfaceColor(m.theme)).Render(strings.Join(lines, "\n"))
+}
+
+func surfaceColor(t Theme) lipgloss.Color {
+	if t.Surface != "" {
+		return color(t.Surface)
+	}
+	return color(t.BG)
 }
 
 // welcomeArt is an atmospheric moon-and-samurai scene drawn with block glyphs.

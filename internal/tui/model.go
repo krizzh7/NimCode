@@ -164,8 +164,12 @@ func New(a *app.App, approver *Approver) *Model {
 	}
 	m.vp = viewport.New(80, 20)
 	m.vp.MouseWheelEnabled = true
-	if th.BG != "" {
-		m.vp.Style = lipgloss.NewStyle().Background(color(th.BG))
+	bg := th.Surface
+	if bg == "" {
+		bg = th.BG
+	}
+	if bg != "" {
+		m.vp.Style = lipgloss.NewStyle().Background(color(bg))
 	}
 	m.input = textarea.New()
 	m.input.Placeholder = "Message NimCode…  (/help for commands)"
