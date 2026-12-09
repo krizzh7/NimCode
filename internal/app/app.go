@@ -699,19 +699,25 @@ func (a *App) SwitchProvider(name string) error {
 	if !ok {
 		return fmt.Errorf("unknown provider %q", name)
 	}
-	a.Cfg.Provider = strings.ToLower(strings.TrimSpace(name))
-	a.Cfg.Model = preset.Model
-	a.Cfg.BaseURL = preset.BaseURL
-	a.Cfg.APIKeyEnv = preset.KeyEnv
-	reqTimeout, terr := a.Cfg.RequestTimeoutDuration()
+	// Build against a candidate config first; only apply it when valid.
+	candidate := *a.Cfg
+	candidate.Provider = strings.ToLower(strings.TrimSpace(name))
+	candidate.Model = preset.Model
+	candidate.BaseURL = preset.BaseURL
+	candidate.APIKeyEnv = preset.KeyEnv
+	reqTimeout, terr := candidate.RequestTimeoutDuration()
 	if terr != nil {
 		return terr
 	}
-	if err := a.registerProviderPreset(a.Cfg.Provider, a.Cfg.BaseURL, reqTimeout); err != nil {
+	prov, err := BuildProvider(&candidate, a.Metrics.AddRetry, a.keySource())
+	if err != nil {
 		return err
 	}
-	prov, err := BuildProvider(a.Cfg, a.Metrics.AddRetry, a.keySource())
-	if err != nil {
+	a.Cfg.Provider = candidate.Provider
+	a.Cfg.Model = candidate.Model
+	a.Cfg.BaseURL = candidate.BaseURL
+	a.Cfg.APIKeyEnv = candidate.APIKeyEnv
+	if err := a.registerProviderPreset(a.Cfg.Provider, a.Cfg.BaseURL, reqTimeout); err != nil {
 		return err
 	}
 	a.Provider = prov

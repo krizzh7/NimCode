@@ -1319,3 +1319,20 @@ func TestModelCommandParsing(t *testing.T) {
 		t.Fatal("forced model did not warn")
 	}
 }
+
+func TestModeSwitchesDoNotPolluteTranscript(t *testing.T) {
+	m, _ := testModel(t)
+	before := len(m.items)
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyShiftTab})
+	if len(m.items) != before {
+		t.Fatal("shift+tab added a transcript entry")
+	}
+	if !strings.Contains(m.statusMsg, "plan") {
+		t.Fatalf("no mode toast: %q", m.statusMsg)
+	}
+	m = typeText(t, m, "/review")
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+	if len(m.items) != before {
+		t.Fatal("/review added a transcript entry")
+	}
+}

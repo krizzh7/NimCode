@@ -125,6 +125,7 @@ type Model struct {
 	runStart        time.Time
 	runCommand      string
 	lastEventAt     time.Time
+	statusAt        time.Time
 	runTools        int
 	runIn           int
 	runOut          int
@@ -285,6 +286,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// The transcript row is part of the viewport content, so it must
 			// be re-rendered for its elapsed time to advance.
 			m.renderItems()
+		}
+		if m.statusMsg != "" && time.Since(m.statusAt) > 3*time.Second {
+			m.statusMsg = ""
 		}
 		return m, tickCmd()
 
@@ -660,8 +664,13 @@ func (m *Model) cycleMode() {
 		}
 	}
 	m.app.SetMode(next)
-	m.activityAdd("mode: " + modeLabel(next))
-	m.notice("mode: " + modeLabel(next))
+	m.toast("mode: " + modeLabel(next))
+}
+
+// toast shows a short-lived status message instead of a transcript entry.
+func (m *Model) toast(text string) {
+	m.statusMsg = text
+	m.statusAt = time.Now()
 }
 
 func (m *Model) cycleTool() {

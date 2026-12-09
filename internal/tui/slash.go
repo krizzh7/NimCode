@@ -319,7 +319,7 @@ func (m *Model) executeSlash(raw string) tea.Cmd {
 	case "agent", "plan", "ask", "review":
 		modes := map[string]agent.Mode{"agent": agent.ModeAgent, "plan": agent.ModePlan, "ask": agent.ModeAsk, "review": agent.ModeReview}
 		m.app.SetMode(modes[cmd.Name])
-		m.notice("mode: " + modeLabel(modes[cmd.Name]))
+		m.toast("mode: " + modeLabel(modes[cmd.Name]))
 		if cmd.Name == "review" {
 			return reviewCmd(m.app)
 		}
