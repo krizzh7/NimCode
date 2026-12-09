@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -788,4 +789,53 @@ func InitFile(path string) error {
 		return err
 	}
 	return os.WriteFile(path, []byte(ExampleYAML()), 0o600)
+}
+
+// SetModel updates the model entry in an existing YAML config file without
+// disturbing other settings or comments. A missing file is a no-op (the
+// session database is the runtime source of truth in that case).
+func SetModel(path, model string) error {
+	if path == "" {
+		return nil
+	}
+	path = Expand(path)
+	info, err := os.Stat(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	re := regexp.MustCompile(`(?m)^(\s*model:\s*).*$`)
+	model = strings.TrimSpace(model)
+	if re.Match(data) {
+		data = re.ReplaceAll(data, []byte("${1}"+model))
+	} else {
+		if len(data) > 0 && data[len(data)-1] != '\n' {
+			data = append(data, '\n')
+		}
+		data = append(data, []byte("model: "+model+"\n")...)
+	}
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".config-*")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	defer os.Remove(name)
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(name, info.Mode().Perm()); err != nil {
+		return err
+	}
+	return os.Rename(name, path)
 }

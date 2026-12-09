@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -149,5 +150,47 @@ func TestAPIKeyEnvIsAllowed(t *testing.T) {
 	}
 	if cfg.APIKeyEnv != "MY_KEY" {
 		t.Fatalf("api key env: %s", cfg.APIKeyEnv)
+	}
+}
+
+func TestSetModelPreservesOtherSettings(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	content := "# my config\nprovider: openai\nmodel: old-model\nworkspace: /tmp/x\n"
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetModel(path, "new-model"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(path)
+	text := string(got)
+	if !strings.Contains(text, "model: new-model") || strings.Contains(text, "old-model") {
+		t.Fatalf("model not updated: %s", text)
+	}
+	if !strings.Contains(text, "provider: openai") || !strings.Contains(text, "# my config") {
+		t.Fatalf("other settings lost: %s", text)
+	}
+	info, _ := os.Stat(path)
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("permissions changed: %04o", info.Mode().Perm())
+	}
+	// Appending when no model key exists.
+	path2 := filepath.Join(dir, "b.yaml")
+	os.WriteFile(path2, []byte("provider: ollama\n"), 0o600)
+	if err := SetModel(path2, "llama"); err != nil {
+		t.Fatal(err)
+	}
+	got2, _ := os.ReadFile(path2)
+	if !strings.Contains(string(got2), "model: llama") || !strings.Contains(string(got2), "provider: ollama") {
+		t.Fatalf("append failed: %s", got2)
+	}
+	// Missing file is a no-op.
+	missing := filepath.Join(dir, "missing.yaml")
+	if err := SetModel(missing, "x"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(missing); !os.IsNotExist(err) {
+		t.Fatal("missing config was created")
 	}
 }
