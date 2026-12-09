@@ -1672,16 +1672,21 @@ func (m *Model) renderItem(i int) string {
 	w := m.vp.Width
 	switch it.kind {
 	case "user":
-		return m.styles.UserLabel.Render("you") + "\n" + m.styles.User.Width(w).Render(it.text)
+		block := m.styles.User.Width(w-4).Padding(0, 1).
+			Background(surfaceColor(m.theme)).Render(it.text)
+		return m.withBar(m.theme.User, "You", block)
 	case "assistant":
 		if it.text == "" {
 			return ""
 		}
 		live := m.streaming && i == len(m.items)-1
+		var body string
 		if live {
-			return m.styles.Assistant.Width(w).Render(it.text) + m.styles.Accent.Render("▍")
+			body = m.styles.Assistant.Width(w-4).Render(it.text) + m.styles.Accent.Render("▍")
+		} else {
+			body = renderMarkdown(it.text, w-4, m.theme.Glamour)
 		}
-		return renderMarkdown(it.text, w-2, m.theme.Glamour)
+		return m.withBar(m.theme.AssistantBar(), "NimCode", body)
 	case "status":
 		return m.styles.Accent.Render(m.spinner.View()+" ") + m.styles.Muted.Width(w).Render(m.activityText())
 	case "status-done":
@@ -1689,7 +1694,11 @@ func (m *Model) renderItem(i int) string {
 	case "notice":
 		return m.styles.Notice.Width(w).Render(it.text)
 	case "error":
-		return m.renderError(it.text, w)
+		title, cause, action := classifyError(it.text)
+		body := m.styles.Assistant.Width(w-4).Render(truncate(cause, 400)) +
+			"\n\n" + m.styles.Muted.Render("Suggested action") +
+			"\n" + m.styles.Accent.Width(w-4).Render(action)
+		return m.withBar(m.theme.Error, title, body)
 	case "tool":
 		return m.renderTool(it, w, i == m.selectedTool)
 	case "review":
@@ -1725,6 +1734,19 @@ func (m *Model) renderComparison(it chatItem, width int) string {
 		b.WriteString(m.styles.Muted.Render("no results") + "\n")
 	}
 	return m.styles.Palette.Width(width - 4).Render(strings.TrimRight(b.String(), "\n"))
+}
+
+// withBar renders a turn with a colored left bar on every line.
+func (m *Model) withBar(barColor, label, body string) string {
+	bar := lipgloss.NewStyle().Foreground(lipgloss.Color(barColor)).Render("▌ ")
+	var b strings.Builder
+	if label != "" {
+		b.WriteString(bar + lipgloss.NewStyle().Foreground(lipgloss.Color(barColor)).Bold(true).Render(label) + "\n")
+	}
+	for _, line := range strings.Split(strings.TrimRight(body, "\n"), "\n") {
+		b.WriteString(bar + line + "\n")
+	}
+	return strings.TrimRight(b.String(), "\n")
 }
 
 // classifyError turns a raw failure into a title, cause, and action.
@@ -1836,6 +1858,9 @@ func (m *Model) renderTool(it chatItem, width int, selected bool) string {
 		icon = m.styles.ToolFail.Render("⊘")
 	}
 	head := icon + " " + m.styles.ToolName.Render(name)
+	if it.state == "running" {
+		head = m.styles.Accent.Render("⚙") + " " + m.styles.ToolName.Render("Running tool: "+name)
+	}
 	if len(meta) > 0 {
 		head += " " + m.styles.ToolMeta.Render("("+strings.Join(meta, ", ")+")")
 	}

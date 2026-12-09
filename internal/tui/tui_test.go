@@ -1247,3 +1247,23 @@ func TestActivityHasNoDuplicatedParentheses(t *testing.T) {
 		t.Fatalf("heartbeat text: %q", text)
 	}
 }
+
+func TestTranscriptTurnStyling(t *testing.T) {
+	m, _ := testModel(t)
+	m.items = []chatItem{
+		{kind: "user", text: "hi"},
+		{kind: "assistant", text: "hello there"},
+		{kind: "error", text: "provider returned HTTP 401: unauthorized"},
+		{kind: "tool", call: &tools.Call{Name: "read_file"}, state: "running"},
+	}
+	m.renderItems()
+	v := m.View()
+	for _, want := range []string{"You", "NimCode", "Authentication failed", "Running tool: read_file"} {
+		if !strings.Contains(v, want) {
+			t.Fatalf("transcript missing %q", want)
+		}
+	}
+	if strings.Count(v, "▌") < 6 {
+		t.Fatalf("left bars missing on some lines: %d", strings.Count(v, "▌"))
+	}
+}

@@ -78,6 +78,20 @@ func ThemeByName(name string) Theme {
 }
 
 // bgStyle starts a style with the theme background when one is defined.
+// AssistantBar is the color of the assistant turn's left bar.
+func (t Theme) AssistantBar() string {
+	switch t.Name {
+	case "navy":
+		return "#2dd4bf"
+	case "light":
+		return "#0d9488"
+	case "mono", "terminal":
+		return "14"
+	default:
+		return t.Tool
+	}
+}
+
 func bgStyle(t Theme) lipgloss.Style {
 	st := lipgloss.NewStyle()
 	if t.BG != "" {
