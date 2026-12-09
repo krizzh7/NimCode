@@ -489,6 +489,12 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 
 	switch msg.String() {
+	case "alt+u":
+		if m.updateAvailable != nil {
+			m.dismissedUpdate = m.updateAvailable.Latest
+			m.layout()
+		}
+		return m, nil
 	case "alt+n":
 		m.createSession()
 		return m, nil
