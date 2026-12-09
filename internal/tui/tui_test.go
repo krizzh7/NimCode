@@ -1278,6 +1278,9 @@ func TestModelCommandParsing(t *testing.T) {
 			t.Fatalf("%q changed the model to %q", input, m.app.Cfg.Model)
 		}
 	}
+	if last := m.items[len(m.items)-1]; last.kind != "system" {
+		t.Fatalf("/model show output should be a system block: %+v", last)
+	}
 	// Unknown model: rejected, unchanged, with a suggestion.
 	m = typeText(t, m, "/model fake-modl")
 	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
@@ -1334,5 +1337,16 @@ func TestModeSwitchesDoNotPolluteTranscript(t *testing.T) {
 	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
 	if len(m.items) != before {
 		t.Fatal("/review added a transcript entry")
+	}
+}
+
+func TestModelNotFoundOffersRevert(t *testing.T) {
+	m, _ := testModel(t)
+	m.events = make(chan agent.Event, 4)
+	m.lastGoodModel = "good-model"
+	m.app.Cfg.Model = "bad-model"
+	m, _ = step(t, m, agentEventMsg(agent.Event{Kind: agent.EventError, Err: errors.New("provider returned HTTP 404: model not found")}))
+	if m.confirm == nil || !strings.Contains(m.confirm.question, "good-model") {
+		t.Fatalf("no revert offer: %+v", m.confirm)
 	}
 }

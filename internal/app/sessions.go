@@ -46,8 +46,12 @@ func (a *App) SwitchSession(ctx context.Context, idOrAlias string) ([]conv.Messa
 	a.mu.Unlock()
 	a.Session = sess
 	if strings.TrimSpace(sess.Model) != "" && a.Provider != nil {
-		a.Provider.SetModel(sess.Model)
-		a.Cfg.Model = sess.Model
+		if a.modelAvailable(sess.Model) {
+			a.Provider.SetModel(sess.Model)
+			a.Cfg.Model = sess.Model
+		} else {
+			a.LastNotice = fmt.Sprintf("saved model %q is unavailable; keeping %s", sess.Model, a.Cfg.Model)
+		}
 	}
 	return msgs, nil
 }

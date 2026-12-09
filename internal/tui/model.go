@@ -124,6 +124,7 @@ type Model struct {
 	runActive       bool
 	runStart        time.Time
 	runCommand      string
+	lastGoodModel   string
 	lastEventAt     time.Time
 	statusAt        time.Time
 	runTools        int
@@ -937,6 +938,21 @@ func (m *Model) handleAgentEvent(ev agent.Event) tea.Cmd {
 		m.activityAdd("! error")
 		if ev.Err != nil {
 			m.errored(ev.Err.Error())
+			if isModelNotFound(ev.Err.Error()) && m.lastGoodModel != "" && m.lastGoodModel != m.app.Cfg.Model {
+				revert := m.lastGoodModel
+				bad := m.app.Cfg.Model
+				m.confirm = &confirmState{
+					question: fmt.Sprintf("Model %q failed. Switch back to %q?", bad, revert),
+					action: func() tea.Cmd {
+						if err := m.app.SwitchModel(revert); err != nil {
+							m.errored(err.Error())
+							return nil
+						}
+						m.notice("switched back to " + revert)
+						return nil
+					},
+				}
+			}
 		}
 	case agent.EventDone:
 		m.streaming = false
@@ -1702,6 +1718,10 @@ func (m *Model) renderItem(i int) string {
 		return m.styles.Muted.Width(w).Render(it.text)
 	case "notice":
 		return m.styles.Notice.Width(w).Render(it.text)
+	case "system":
+		return m.styles.Muted.Border(lipgloss.RoundedBorder()).
+			BorderForeground(lipgloss.Color(m.theme.Border)).Padding(0, 1).Width(w - 4).
+			Render(m.styles.Accent.Bold(true).Render("system") + "\n" + it.text)
 	case "error":
 		title, cause, action := classifyError(it.text)
 		body := m.styles.Assistant.Width(w-4).Render(truncate(cause, 400)) +
@@ -1743,6 +1763,12 @@ func (m *Model) renderComparison(it chatItem, width int) string {
 		b.WriteString(m.styles.Muted.Render("no results") + "\n")
 	}
 	return m.styles.Palette.Width(width - 4).Render(strings.TrimRight(b.String(), "\n"))
+}
+
+// isModelNotFound distinguishes a model failure from an endpoint failure.
+func isModelNotFound(text string) bool {
+	low := strings.ToLower(text)
+	return strings.Contains(low, "model") && (strings.Contains(low, "404") || strings.Contains(low, "not found"))
 }
 
 // withBar renders a turn with a colored left bar on every line.
@@ -2066,6 +2092,14 @@ func (m *Model) notice(text string) {
 		return
 	}
 	m.items = append(m.items, chatItem{kind: "notice", text: text, at: time.Now()})
+	m.renderItems()
+}
+
+func (m *Model) system(text string) {
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	m.items = append(m.items, chatItem{kind: "system", text: text, at: time.Now()})
 	m.renderItems()
 }
 

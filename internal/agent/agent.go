@@ -100,6 +100,11 @@ type Agent struct {
 	// HistoryBudget is an approximate token budget for conversation history.
 	// Zero disables automatic compaction.
 	HistoryBudget int
+	// Last request context breakdown (estimated tokens).
+	SystemTokens  int
+	ToolTokens    int
+	HistoryTokens int
+	SnippetTokens int
 	// ResponseFormat requests provider-native structured output when the
 	// endpoint supports it. The client downgrades gracefully if it does not.
 	ResponseFormat map[string]any
@@ -302,8 +307,15 @@ func (a *Agent) Run(ctx context.Context, prompt string, em func(Event)) error {
 		if a.Provider.Capabilities().Tools && !a.DisableTools {
 			req.Tools = a.definitions()
 		}
+		a.SystemTokens = estimateMessage(msgs[0])
+		a.HistoryTokens = estimateMessages(msgs[1:])
+		a.ToolTokens = estimateTools(req.Tools)
+		a.SnippetTokens = 0
+		for _, sn := range snippets {
+			a.SnippetTokens += sn.Tokens
+		}
 		if a.Metrics != nil {
-			a.Metrics.SetContextTokens(estimateMessages(msgs) + estimateTools(req.Tools))
+			a.Metrics.SetContextTokens(a.SystemTokens + a.ToolTokens + a.HistoryTokens + a.SnippetTokens)
 		}
 		start := time.Now()
 		stream, err := a.Provider.Chat(ctx, req)

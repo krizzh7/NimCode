@@ -34,3 +34,19 @@ func TestContextMetricIsRecomputedRequestSize(t *testing.T) {
 		t.Fatalf("context looks cumulative: %d then %d", want, got2)
 	}
 }
+
+func TestContextBreakdownSums(t *testing.T) {
+	p := newFake([]provider.Event{text("hi")})
+	a, _, _ := testAgent(t, p, autoEngine(), nil)
+	a.Metrics = metrics.New()
+	if err := a.Run(context.Background(), "hello", nil); err != nil {
+		t.Fatal(err)
+	}
+	sum := a.SystemTokens + a.ToolTokens + a.HistoryTokens + a.SnippetTokens
+	if got := a.Metrics.Snapshot().ContextTokens; sum != got {
+		t.Fatalf("breakdown %d != context %d", sum, got)
+	}
+	if a.SystemTokens == 0 || a.ToolTokens == 0 {
+		t.Fatalf("system=%d tools=%d", a.SystemTokens, a.ToolTokens)
+	}
+}

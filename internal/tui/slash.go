@@ -277,10 +277,14 @@ func (m *Model) executeSlash(raw string) tea.Cmd {
 		}
 		ctx, cancel := m.bg()
 		defer cancel()
+		previous := m.app.Cfg.Model
 		pkg, warn, err := m.app.SwitchModelValidated(ctx, name, force)
 		if err != nil {
 			m.errored(err.Error())
 			return nil
+		}
+		if previous != name {
+			m.lastGoodModel = previous
 		}
 		m.notice("model switched to " + name)
 		if warn != "" {
@@ -1141,7 +1145,7 @@ func (m *Model) showModelInfo() {
 		fmt.Fprintf(&b, "  %s %s\n", mark, x)
 	}
 	b.WriteString("\n/model <name> switches · /model --force <name> accepts an unlisted model")
-	m.notice(strings.TrimRight(b.String(), "\n"))
+	m.system(strings.TrimRight(b.String(), "\n"))
 }
 
 func (m *Model) runMemory(args []string) tea.Cmd {

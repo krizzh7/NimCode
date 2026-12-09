@@ -56,6 +56,7 @@ type App struct {
 	Git         *gitx.Repo
 	Session     *sessions.Session
 	Approver    permissions.Approver
+	LastNotice  string
 	Recovery    *recovery.Engine
 	Team        *orchestra.Orchestrator
 	mcpServers  []mcpServer
