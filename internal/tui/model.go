@@ -1320,6 +1320,20 @@ func (m *Model) updateNotice() (string, int) {
 	return m.styles.Warn.Width(m.width).Render(truncate(text, m.width-2)), 1
 }
 
+// updateNotice renders the dismissable update strip when a newer release is
+// known. It is hidden once dismissed for that version.
+func (m *Model) updateNotice() (string, int) {
+	if m.updateAvailable == nil || m.updateAvailable.Latest == m.dismissedUpdate {
+		return "", 0
+	}
+	info := m.updateAvailable
+	text := fmt.Sprintf("✨ Update available: %s → %s   ·   run: nimcode update   ·   alt+u dismiss", info.Current, info.Latest)
+	if info.URL != "" {
+		text += "   ·   " + info.URL
+	}
+	return m.styles.Warn.Width(m.width).Render(truncate(text, m.width-2)), 1
+}
+
 func (m *Model) suggestionHeight() int {
 	if !m.suggestOpen {
 		return 0
@@ -1518,6 +1532,44 @@ func (m *Model) activityText() string {
 		elapsed = " · " + time.Since(m.runStart).Round(time.Second).String()
 	}
 	return icon + " " + label + elapsed + " · ctrl+c cancels"
+}
+
+// activityText describes what the agent is actually doing right now.
+func (m *Model) activityText() string {
+	elapsed := time.Duration(0)
+	if m.runActive {
+		elapsed = time.Since(m.runStart)
+	}
+	icon := m.spinner.View()
+	label := ""
+	switch {
+	case m.approval != nil:
+		icon, label = "⏸", "Awaiting approval"
+	case m.currentTool != "":
+		icon, label = "⚙", "Running tool: "+m.currentTool
+	case m.state != "" && m.state != "idle" && m.state != "reasoning" && m.state != "done":
+		label = m.state
+	case m.reasoningTokens > 0 && m.runOut == 0:
+		label = fmt.Sprintf("Thinking… ↓ %d reasoning tokens", m.reasoningTokens)
+	case !m.lastEventAt.IsZero() && time.Since(m.lastEventAt) > 15*time.Second:
+		label = fmt.Sprintf("Still waiting for the model… %s since the last event", time.Since(m.lastEventAt).Round(time.Second))
+	case m.runOut > 0:
+		label = fmt.Sprintf("Writing… ↓ %d tokens", m.runOut)
+	default:
+		verbs := []string{"Working", "Elucidating", "Coding", "Pondering", "Reasoning", "Cooking", "Analyzing", "Compiling thoughts"}
+		label = verbs[int(elapsed/(2*time.Second))%len(verbs)] + "…"
+	}
+	parts := []string{elapsed.Round(time.Second).String()}
+	switch {
+	case m.runOut > 0:
+		parts = append(parts, fmt.Sprintf("↓ %d tokens", m.runOut))
+	case m.reasoningTokens > 0:
+		parts = append(parts, fmt.Sprintf("%d reasoning tokens", m.reasoningTokens))
+	default:
+		parts = append(parts, "no tokens yet")
+	}
+	parts = append(parts, "esc to interrupt")
+	return fmt.Sprintf("%s %s · %s", icon, label, strings.Join(parts, " · "))
 }
 
 // activityText describes what the agent is actually doing right now.
