@@ -56,7 +56,7 @@ automatically. `nimcode update` checks on demand.
 
 ## Themes
 
-Navy (default), Terminal, Light, Catppuccin Mocha, Tokyo Night, Monochrome, and Obsidian Violet via
+Catppuccin Mocha (default), Tokyo Night, Monochrome, and Obsidian Violet via
 `/theme`. Every component uses the theme's semantic colors.
 
 ## Status bar

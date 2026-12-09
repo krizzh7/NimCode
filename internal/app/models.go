@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/nimcode/nimcode/internal/portability"
-	"github.com/nimcode/nimcode/internal/providers"
 )
 
 // AvailableModels lists the current model, configured models, and models
@@ -227,44 +226,4 @@ func (a *App) ModelContextWindow(model string) int {
 		return a.Cfg.ModelContextWindow
 	}
 	return 0
-}
-
-// SaveModelCredential registers a model and its vault-backed key under a
-// provider. The key itself is stored by the caller in the credential store.
-func (a *App) SaveModelCredential(ctx context.Context, providerID, baseURL, model, credentialRef string) error {
-	if a.Providers != nil {
-		if _, ok := a.Providers.Get(providerID); !ok {
-			if err := a.Providers.Register(providers.Provider{ID: providerID, Name: providerID, Type: "openai-compatible", Endpoint: baseURL}); err != nil {
-				return err
-			}
-		}
-		if err := a.Providers.AddModel(providerID, providers.Model{ID: model, Enabled: true}); err != nil && !strings.Contains(err.Error(), "already exists") {
-			return err
-		}
-		keyID := "vault-" + credentialSlug(model)
-		if err := a.Providers.AddKey(providerID, providers.KeyProfile{ID: keyID, CredentialRef: credentialRef, Priority: 10}); err != nil && !strings.Contains(err.Error(), "already exists") {
-			return err
-		}
-	}
-	for _, x := range a.Cfg.Models {
-		if x == model {
-			return nil
-		}
-	}
-	a.Cfg.Models = append(a.Cfg.Models, model)
-	return nil
-}
-
-// credentialSlug makes a credential-reference-safe name.
-func credentialSlug(s string) string {
-	var b strings.Builder
-	for _, r := range strings.ToLower(s) {
-		switch {
-		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '.', r == '-', r == '_':
-			b.WriteRune(r)
-		default:
-			b.WriteByte('-')
-		}
-	}
-	return strings.Trim(b.String(), "-")
 }
