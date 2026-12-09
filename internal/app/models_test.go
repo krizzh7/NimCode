@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/nimcode/nimcode/internal/permissions"
+	"github.com/nimcode/nimcode/internal/providers"
 )
 
 func TestDiscoverModelsCaches(t *testing.T) {
@@ -64,5 +65,32 @@ func TestDiscoverModelsOfflineFallsBack(t *testing.T) {
 	}
 	if a.Cfg.Model == "configured-model" {
 		t.Fatal("invalid model applied")
+	}
+}
+
+func TestModelContextWindowPrecedence(t *testing.T) {
+	cfg := testConfig(t, "http://127.0.0.1:1")
+	cfg.ModelContextWindow = 64000
+	cfg.ModelContextWindows = map[string]int{"special-model": 200000}
+	a, err := New(context.Background(), cfg, permissions.PolicyApprover{Auto: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	if got := a.ModelContextWindow("special-model"); got != 200000 {
+		t.Fatalf("per-model override: %d", got)
+	}
+	if got := a.ModelContextWindow("other-model"); got != 64000 {
+		t.Fatalf("global fallback: %d", got)
+	}
+	if err := a.Providers.AddModel(cfg.Provider, providers.Model{ID: "registry-model", ContextWindow: 128000, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.ModelContextWindow("registry-model"); got != 128000 {
+		t.Fatalf("registry metadata: %d", got)
+	}
+	cfg.ModelContextWindow = 0
+	if got := a.ModelContextWindow("unknown"); got != 0 {
+		t.Fatalf("unknown model must be 0, got %d", got)
 	}
 }

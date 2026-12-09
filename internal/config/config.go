@@ -131,34 +131,35 @@ type WorkspaceOptions struct {
 
 // Config is the fully resolved application configuration.
 type Config struct {
-	Provider           string           `mapstructure:"provider"`
-	Model              string           `mapstructure:"model"`
-	BaseURL            string           `mapstructure:"base_url"`
-	APIKeyEnv          string           `mapstructure:"api_key_env"`
-	Workspace          string           `mapstructure:"workspace"`
-	Theme              string           `mapstructure:"theme"`
-	Sidebar            bool             `mapstructure:"sidebar"`
-	AutoApprove        bool             `mapstructure:"auto_approve"`
-	ShellTimeout       string           `mapstructure:"shell_timeout"`
-	RequestTimeout     string           `mapstructure:"request_timeout"`
-	MaxSteps           int              `mapstructure:"max_steps"`
-	MaxStalledSteps    int              `mapstructure:"max_stalled_steps"`
-	ContextBudget      int              `mapstructure:"context_budget"`
-	ModelContextWindow int              `mapstructure:"model_context_window"`
-	HistoryBudget      int              `mapstructure:"history_budget"`
-	Exclude            []string         `mapstructure:"exclude"`
-	LogLevel           string           `mapstructure:"log_level"`
-	Models             []string         `mapstructure:"models"`
-	ReviewerModel      string           `mapstructure:"reviewer_model"`
-	ReviewerProvider   string           `mapstructure:"reviewer_provider"`
-	Team               TeamConfig       `mapstructure:"team"`
-	MCP                MCPConfig        `mapstructure:"mcp"`
-	Plugins            PluginsConfig    `mapstructure:"plugins"`
-	Docker             DockerConfig     `mapstructure:"docker"`
-	Permissions        PermissionConfig `mapstructure:"permissions"`
-	Session            SessionConfig    `mapstructure:"session"`
-	WorkspaceOpts      WorkspaceOptions `mapstructure:"workspace_options"`
-	ConfigPath         string           `mapstructure:"-"`
+	Provider            string           `mapstructure:"provider"`
+	Model               string           `mapstructure:"model"`
+	BaseURL             string           `mapstructure:"base_url"`
+	APIKeyEnv           string           `mapstructure:"api_key_env"`
+	Workspace           string           `mapstructure:"workspace"`
+	Theme               string           `mapstructure:"theme"`
+	Sidebar             bool             `mapstructure:"sidebar"`
+	AutoApprove         bool             `mapstructure:"auto_approve"`
+	ShellTimeout        string           `mapstructure:"shell_timeout"`
+	RequestTimeout      string           `mapstructure:"request_timeout"`
+	MaxSteps            int              `mapstructure:"max_steps"`
+	MaxStalledSteps     int              `mapstructure:"max_stalled_steps"`
+	ContextBudget       int              `mapstructure:"context_budget"`
+	ModelContextWindow  int              `mapstructure:"model_context_window"`
+	ModelContextWindows map[string]int   `mapstructure:"model_context_windows"`
+	HistoryBudget       int              `mapstructure:"history_budget"`
+	Exclude             []string         `mapstructure:"exclude"`
+	LogLevel            string           `mapstructure:"log_level"`
+	Models              []string         `mapstructure:"models"`
+	ReviewerModel       string           `mapstructure:"reviewer_model"`
+	ReviewerProvider    string           `mapstructure:"reviewer_provider"`
+	Team                TeamConfig       `mapstructure:"team"`
+	MCP                 MCPConfig        `mapstructure:"mcp"`
+	Plugins             PluginsConfig    `mapstructure:"plugins"`
+	Docker              DockerConfig     `mapstructure:"docker"`
+	Permissions         PermissionConfig `mapstructure:"permissions"`
+	Session             SessionConfig    `mapstructure:"session"`
+	WorkspaceOpts       WorkspaceOptions `mapstructure:"workspace_options"`
+	ConfigPath          string           `mapstructure:"-"`
 }
 
 // Overrides are values set explicitly on the command line.
@@ -236,6 +237,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("max_stalled_steps", 5)
 	v.SetDefault("context_budget", 0)
 	v.SetDefault("model_context_window", 0)
+	v.SetDefault("model_context_windows", map[string]int{})
 	v.SetDefault("history_budget", 0)
 	v.SetDefault("exclude", []string{".git", "node_modules", "vendor", "dist", ".nimcode"})
 	v.SetDefault("log_level", "info")
@@ -489,6 +491,11 @@ func (c *Config) Validate() error {
 	if c.ModelContextWindow < 0 {
 		problems = append(problems, "model_context_window must be 0 (unknown) or a positive token count")
 	}
+	for model, n := range c.ModelContextWindows {
+		if n <= 0 {
+			problems = append(problems, fmt.Sprintf("model_context_windows.%s must be a positive token count", model))
+		}
+	}
 	if c.ContextBudget != 0 && (c.ContextBudget < 1000 || c.ContextBudget > 200000) {
 		problems = append(problems, "context_budget must be 0 (unlimited) or between 1000 and 200000")
 	}
@@ -736,6 +743,7 @@ max_steps: 0            # 0 = unlimited
 max_stalled_steps: 5    # 0 disables no-progress protection
 context_budget: 0       # 0 = no NimCode-imposed limit
 model_context_window: 0 # 0 = unknown; set to the model's real window
+model_context_windows: {} # per-model overrides, e.g. {nemotron: 128000}
 history_budget: 24000
 log_level: info
 reviewer_model: ""

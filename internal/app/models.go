@@ -207,3 +207,23 @@ func (a *App) DiscoverModels(ctx context.Context) (models []string, cached bool,
 	a.modelsMu.Unlock()
 	return out, false, nil
 }
+
+// ModelContextWindow resolves a model's context capacity. It never guesses:
+// an explicit per-model map wins, then registry metadata, then the global
+// override, otherwise zero (unknown).
+func (a *App) ModelContextWindow(model string) int {
+	if n, ok := a.Cfg.ModelContextWindows[model]; ok && n > 0 {
+		return n
+	}
+	if a.Providers != nil {
+		for _, mo := range a.Providers.Models(a.Cfg.Provider) {
+			if mo.ID == model && mo.ContextWindow > 0 {
+				return mo.ContextWindow
+			}
+		}
+	}
+	if a.Cfg.ModelContextWindow > 0 {
+		return a.Cfg.ModelContextWindow
+	}
+	return 0
+}

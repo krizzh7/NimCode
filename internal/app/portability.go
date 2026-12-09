@@ -52,6 +52,7 @@ func (a *App) SwitchModelWithContext(ctx context.Context, model string) (portabi
 	if err := a.SwitchModel(model); err != nil {
 		return pkg, err
 	}
+	a.Metrics.SetCapacity(a.ModelContextWindow(model))
 	// Persist only after a validated switch; failures are reported, not fatal.
 	if err := config.SetModel(a.Cfg.ConfigPath, model); err != nil {
 		a.LastNotice = "model switched but config could not be saved: " + err.Error()

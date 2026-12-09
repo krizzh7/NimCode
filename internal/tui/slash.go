@@ -1144,6 +1144,11 @@ func (m *Model) showModelInfo() {
 		}
 		fmt.Fprintf(&b, "  %s %s\n", mark, x)
 	}
+	if window := m.app.ModelContextWindow(cur); window > 0 {
+		fmt.Fprintf(&b, "\ncontext window: %d", window)
+	} else {
+		b.WriteString("\ncontext window: unknown (set model_context_window or model_context_windows)")
+	}
 	b.WriteString("\n/model <name> switches · /model --force <name> accepts an unlisted model")
 	m.system(strings.TrimRight(b.String(), "\n"))
 }
