@@ -1,4 +1,5 @@
- ◆ NimCode   + New  <ws>  ·  session-1 fake-model… ● ready ─  □  ×
+  ◆ NimCode   + New  <ws>  ·  session-1 fake-model · fake ● ready 
+ ─  □  ×                                                                        
      ✦      ███╗   ██╗                                                          
             ████╗  ██║                                                          
             ██╔██╗ ██║                                                          
@@ -12,13 +13,18 @@
   NimCode                                                                       
   The Modern, Powerful CLI for Nim Developers.                                  
   Run commands. Manage your projects. Supercharge your workflow.                
-  Code. Command. Create.                                                        
                                                                                 
    /help  Get started                                                           
    /projects  View projects                                                     
    /tools  Explore tools                                                        
 ╭────────────────────────────────────────────────────────────────────────╮      
 │  ❯ Message NimCode…  (/help for commands)                              │      
-│  enter send · ctrl+j newline · tab complete/focus…  fake · fake-model  │      
+│  ❯                                                                     │      
+│  ❯                                                                     │      
+│  ❯                                                                     │      
+│  ❯                                                                     │      
+│  ❯                                                                     │      
+│  enter send · ctrl+j newline · tab complete/focus · / commands         │      
+│  fake · fake-model   ·   ↵ send                                        │      
 ╰────────────────────────────────────────────────────────────────────────╯      
-● Ready │ fake │ fake-model │ ctrl+p commands               <ws>  
+ ● Ready │ fake │ fake-model │ ctrl+p commands               <ws> 
