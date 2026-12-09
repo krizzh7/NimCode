@@ -57,6 +57,8 @@ type App struct {
 	Session     *sessions.Session
 	Approver    permissions.Approver
 	LastNotice  string
+	modelsMu    sync.Mutex
+	modelsCache map[string]modelsEntry
 	Recovery    *recovery.Engine
 	Team        *orchestra.Orchestrator
 	mcpServers  []mcpServer

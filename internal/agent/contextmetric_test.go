@@ -49,4 +49,6 @@ func TestContextBreakdownSums(t *testing.T) {
 	if a.SystemTokens == 0 || a.ToolTokens == 0 {
 		t.Fatalf("system=%d tools=%d", a.SystemTokens, a.ToolTokens)
 	}
+	t.Logf("breakdown for a one-word prompt: system=%d tools=%d history=%d snippets=%d total=%d",
+		a.SystemTokens, a.ToolTokens, a.HistoryTokens, a.SnippetTokens, sum)
 }
