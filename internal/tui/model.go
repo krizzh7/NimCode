@@ -281,6 +281,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		var ms runtime.MemStats
 		runtime.ReadMemStats(&ms)
 		m.memMB = int64(ms.Alloc >> 20)
+		if m.streaming {
+			// The transcript row is part of the viewport content, so it must
+			// be re-rendered for its elapsed time to advance.
+			m.renderItems()
+		}
 		return m, tickCmd()
 
 	case gitInfoMsg:
@@ -830,7 +835,7 @@ func (m *Model) startRun(run func(context.Context, func(agent.Event)) error) tea
 	m.state = "reasoning"
 	m.activity = nil
 	m.lastEventAt = time.Now()
-	m.items = append(m.items, chatItem{kind: "status", text: "Working…", at: time.Now()})
+	m.items = append(m.items, chatItem{kind: "status", at: time.Now()})
 	m.statusIdx = len(m.items) - 1
 	m.renderItems()
 	m.vp.GotoBottom()
@@ -1454,22 +1459,32 @@ func (m *Model) activityText() string {
 	label := ""
 	switch {
 	case m.approval != nil:
-		icon, label = "⏸", "Awaiting approval…"
+		icon, label = "⏸", "Awaiting approval"
 	case m.currentTool != "":
-		icon, label = "⚙", "Running tool: "+m.currentTool+"…"
+		icon, label = "⚙", "Running tool: "+m.currentTool
 	case m.state != "" && m.state != "idle" && m.state != "reasoning" && m.state != "done":
-		label = m.state + "…"
+		label = m.state
 	case m.reasoningTokens > 0 && m.runOut == 0:
-		label = fmt.Sprintf("Thinking… (↓ %d reasoning tokens)", m.reasoningTokens)
+		label = fmt.Sprintf("Thinking… ↓ %d reasoning tokens", m.reasoningTokens)
 	case !m.lastEventAt.IsZero() && time.Since(m.lastEventAt) > 15*time.Second:
-		label = fmt.Sprintf("Still waiting for the model… (%s since the last event)", time.Since(m.lastEventAt).Round(time.Second))
+		label = fmt.Sprintf("Still waiting for the model… %s since the last event", time.Since(m.lastEventAt).Round(time.Second))
 	case m.runOut > 0:
-		label = fmt.Sprintf("Writing… (↓ %d tokens)", m.runOut)
+		label = fmt.Sprintf("Writing… ↓ %d tokens", m.runOut)
 	default:
 		verbs := []string{"Working", "Elucidating", "Coding", "Pondering", "Reasoning", "Cooking", "Analyzing", "Compiling thoughts"}
 		label = verbs[int(elapsed/(2*time.Second))%len(verbs)] + "…"
 	}
-	return fmt.Sprintf("%s %s (%s · ↓ %d tokens · esc to interrupt)", icon, label, elapsed.Round(time.Second), m.runOut)
+	parts := []string{elapsed.Round(time.Second).String()}
+	switch {
+	case m.runOut > 0:
+		parts = append(parts, fmt.Sprintf("↓ %d tokens", m.runOut))
+	case m.reasoningTokens > 0:
+		parts = append(parts, fmt.Sprintf("%d reasoning tokens", m.reasoningTokens))
+	default:
+		parts = append(parts, "no tokens yet")
+	}
+	parts = append(parts, "esc to interrupt")
+	return fmt.Sprintf("%s %s · %s", icon, label, strings.Join(parts, " · "))
 }
 
 func (m *Model) statusView() string {

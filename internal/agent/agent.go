@@ -8,6 +8,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -284,9 +285,6 @@ func (a *Agent) Run(ctx context.Context, prompt string, em func(Event)) error {
 	if a.Context != nil {
 		emitState(em, StateContext)
 		snippets, _ = a.Context.Pack(prompt, pinnedPaths(prompt, a.Context.Index))
-		if a.Metrics != nil {
-			a.Metrics.SetContextTokens(tokensOf(snippets))
-		}
 	}
 
 	seenCalls := map[string]bool{}
@@ -303,6 +301,9 @@ func (a *Agent) Run(ctx context.Context, prompt string, em func(Event)) error {
 		req := provider.Request{Model: a.Provider.Model(), Messages: msgs, Temperature: 0.2, ResponseFormat: a.ResponseFormat}
 		if a.Provider.Capabilities().Tools && !a.DisableTools {
 			req.Tools = a.definitions()
+		}
+		if a.Metrics != nil {
+			a.Metrics.SetContextTokens(estimateMessages(msgs) + estimateTools(req.Tools))
 		}
 		start := time.Now()
 		stream, err := a.Provider.Chat(ctx, req)
@@ -585,10 +586,15 @@ Report findings grouped by severity (critical/high/medium/low) with file:line re
 	return b.String()
 }
 
-func tokensOf(s []ctxpkg.Snippet) int {
+func estimateTools(defs []provider.ToolDef) int {
 	n := 0
-	for _, x := range s {
-		n += x.Tokens
+	for _, d := range defs {
+		n += len(d.Name+d.Description)/4 + 4
+		if d.Parameters != nil {
+			if raw, err := json.Marshal(d.Parameters); err == nil {
+				n += len(raw) / 4
+			}
+		}
 	}
 	return n
 }

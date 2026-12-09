@@ -1212,3 +1212,38 @@ func TestReasoningTokensInActivity(t *testing.T) {
 		t.Fatalf("reasoning phase not shown: %q", text)
 	}
 }
+
+func TestChatStatusRowUpdatesOnTick(t *testing.T) {
+	m, _ := testModel(t)
+	m.streaming = true
+	m.runActive = true
+	m.runStart = time.Now().Add(-5 * time.Second)
+	m.lastEventAt = time.Now()
+	m.items = []chatItem{{kind: "status"}}
+	m.statusIdx = 0
+	m.renderItems()
+	if v := m.vp.View(); !strings.Contains(v, "5s") {
+		t.Fatalf("initial chat row: %q", v)
+	}
+	m.runStart = time.Now().Add(-12 * time.Second)
+	m, _ = step(t, m, tickMsg(time.Now()))
+	v := m.vp.View()
+	if !strings.Contains(v, "12s") || strings.Contains(v, "5s") {
+		t.Fatalf("chat row did not update on tick: %q", v)
+	}
+}
+
+func TestActivityHasNoDuplicatedParentheses(t *testing.T) {
+	m, _ := testModel(t)
+	m.streaming = true
+	m.runActive = true
+	m.runStart = time.Now().Add(-25 * time.Second)
+	m.lastEventAt = time.Now().Add(-25 * time.Second)
+	text := m.activityText()
+	if strings.Count(text, "(") != 0 {
+		t.Fatalf("parentheses reintroduced: %q", text)
+	}
+	if !strings.Contains(text, "Still waiting for the model") || !strings.Contains(text, "no tokens yet") {
+		t.Fatalf("heartbeat text: %q", text)
+	}
+}
