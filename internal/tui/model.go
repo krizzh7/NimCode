@@ -174,9 +174,10 @@ func New(a *app.App, approver *Approver) *Model {
 		if line == 0 {
 			return m.styles.Accent.Render("❯ ")
 		}
-		return m.styles.Muted.Render("· ")
+		return "  "
 	})
 	m.input.MaxHeight = 6
+	m.input.SetHeight(1)
 	m.input.CharLimit = 0
 	m.input.ShowLineNumbers = false
 	m.input.KeyMap.InsertNewline = key.NewBinding(key.WithKeys("ctrl+j", "alt+enter", "shift+enter"))
@@ -576,8 +577,18 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 		}
 	}
+	// Grow before an explicit newline is inserted, otherwise the textarea's
+	// internal viewport scrolls to the bottom and never comes back.
+	if k := msg.String(); k == "ctrl+j" || k == "shift+enter" || k == "alt+enter" {
+		lines := strings.Count(m.input.Value(), "\n") + 2
+		if lines > m.input.MaxHeight {
+			lines = m.input.MaxHeight
+		}
+		m.input.SetHeight(lines)
+	}
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(msg)
+	m.syncInputHeight()
 	m.refreshSuggestions()
 	m.layout()
 	return m, cmd
@@ -1071,6 +1082,18 @@ func outcomeState(o tools.Outcome) string {
 	return "failed"
 }
 
+// RenderFrame renders exactly one frame at a fixed size. It is used by the
+// --dump-frame debug flag and by tests.
+func RenderFrame(m *Model, width, height int) string {
+	m.width, m.height, m.ready = width, height, true
+	m.layout()
+	out, _ := m.Update(tea.WindowSizeMsg{Width: width, Height: height})
+	if mm, ok := out.(*Model); ok {
+		return mm.View()
+	}
+	return m.View()
+}
+
 // View implements tea.Model.
 func (m *Model) View() string {
 	if !m.ready {
@@ -1149,12 +1172,24 @@ func (m *Model) layout() {
 	m.vp.Height = h
 }
 
+// syncInputHeight grows the textarea with its content, bounded by MaxHeight.
+func (m *Model) syncInputHeight() {
+	lines := strings.Count(m.input.Value(), "\n") + 1
+	if lines > m.input.MaxHeight {
+		lines = m.input.MaxHeight
+	}
+	if lines < 1 {
+		lines = 1
+	}
+	m.input.SetHeight(lines)
+}
+
 func (m *Model) composerHeight() int {
 	lines := strings.Count(m.input.Value(), "\n") + 1
 	if lines > 6 {
 		lines = 6
 	}
-	return lines + 4 // border + hint footer + model line
+	return lines + 3 // border + hint footer
 }
 
 // updateNotice renders the dismissable update strip when a newer release is
@@ -1228,31 +1263,59 @@ func (m *Model) headerView() string {
 	t := m.theme
 	tab := lipgloss.NewStyle().Foreground(lipgloss.Color(t.Accent2)).
 		Background(lipgloss.Color("#1A1030")).Bold(true).Padding(0, 1).Render("◆ NimCode")
-	wsText := shortPath(m.app.WS.Root)
-	if m.app.Session != nil && m.app.Session.Alias != "" {
-		wsText += "  ·  " + m.app.Session.Alias
+	newAction := "  " + lipgloss.NewStyle().Foreground(lipgloss.Color(t.Accent)).Render("+ New")
+	newX := lipgloss.Width(tab) + 2
+	m.addHotspot("header-new", newX, 0, newX+len("+ New"), 1, func() tea.Cmd { m.createSession(); return nil })
+
+	ws := ""
+	if m.app.WS != nil {
+		ws = "  " + shortPath(m.app.WS.Root)
 	}
-	ws := m.styles.Muted.Render("  " + wsText)
+	if m.app.Session != nil {
+		ws += "  ·  " + m.app.Session.Alias
+	}
 	conn := "ready"
-	dot := m.styles.ToolOK.Render("●")
+	dot := "●"
 	if m.streaming {
 		conn = m.state
-		dot = m.styles.Accent.Render(m.spinner.View())
+		dot = "◉"
 	} else if m.lastError {
 		conn = "error"
-		dot = m.styles.ToolFail.Render("●")
+		dot = "✗"
 	} else if m.approval != nil {
 		conn = "approval"
-		dot = m.styles.Warn.Render("●")
+		dot = "⏸"
 	}
-	modelInfo := m.styles.Meta.Render(m.app.Cfg.Model+" · "+m.app.Cfg.Provider+" ") + dot + " " + m.styles.Meta.Render(conn)
 	ctrl := m.styles.Muted.Render("─  ") + m.styles.Accent.Render("□") + m.styles.Muted.Render("  ") + m.styles.ToolFail.Render("×")
-	newLabel := "+ New"
-	newX := lipgloss.Width(tab) + 2
-	m.addHotspot("header-new", newX, 0, newX+len(newLabel), 1, func() tea.Cmd { m.createSession(); return nil })
-	newAction := "  " + m.styles.Accent.Render(newLabel)
+	model := m.app.Cfg.Model + " · " + m.app.Cfg.Provider
+	status := dot + " " + conn
+
+	widthOf := func(x string) int { return lipgloss.Width(x) }
+	fixed := func() int { return widthOf(tab) + widthOf(newAction) + widthOf(ws) + widthOf(ctrl) + 2 }
+	// Degrade: workspace/session, then the New action, then the model name.
+	if m.width-fixed() < widthOf(status)+8 {
+		ws = ""
+	}
+	if m.width-fixed() < widthOf(status)+8 {
+		newAction = ""
+	}
+	avail := m.width - fixed() - widthOf(status) - 1
+	if avail < 0 {
+		avail = 0
+	}
+	if widthOf(model) > avail {
+		model = truncate(model, avail)
+	}
+	middle := ""
+	if model != "" {
+		middle = m.styles.Meta.Render(model + " ")
+	}
+	middle += m.styles.ToolOK.Render(dot) + " " + m.styles.Meta.Render(conn)
+	if m.lastError {
+		middle = m.styles.ToolFail.Render(dot) + " " + m.styles.Meta.Render(conn)
+	}
 	left := tab + newAction + ws
-	gap := m.width - lipgloss.Width(left) - lipgloss.Width(modelInfo) - lipgloss.Width(ctrl) - 2
+	gap := m.width - widthOf(left) - widthOf(middle) - widthOf(ctrl) - 1
 	if gap < 1 {
 		gap = 1
 	}
@@ -1260,7 +1323,11 @@ func (m *Model) headerView() string {
 	quitX := m.width - 1
 	m.addHotspot("header-sidebar", boxX, 0, boxX+1, 1, func() tea.Cmd { m.toggleSidebar(); return nil })
 	m.addHotspot("header-quit", quitX, 0, quitX+1, 1, func() tea.Cmd { return tea.Quit })
-	return m.styles.Header.Width(m.width).Render(left + strings.Repeat(" ", gap) + modelInfo + "  " + ctrl)
+	line := left + strings.Repeat(" ", gap) + middle + " " + ctrl
+	if lipgloss.Width(line) > m.width {
+		line = truncate(stripANSI(line), m.width)
+	}
+	return m.styles.Header.Width(m.width).Render(line)
 }
 
 func (m *Model) handlePanelKey(msg tea.KeyMsg) tea.Cmd {
@@ -1293,25 +1360,27 @@ func (m *Model) composerView() string {
 	default:
 		hint = "enter send · ctrl+j newline · tab complete/focus · / commands"
 	}
-	right := ""
+	right := m.app.Cfg.Provider + " · " + m.app.Cfg.Model
 	if v := m.input.Value(); v != "" {
-		right = fmt.Sprintf("%d chars · %d lines", len([]rune(v)), strings.Count(v, "\n")+1)
+		right += fmt.Sprintf(" · %d chars · %d lines", len([]rune(v)), strings.Count(v, "\n")+1)
 	}
-	avail := m.width - 6
+	// Bordered composer interior minus its two-column text inset.
+	avail := m.width - 12
 	if avail < 20 {
 		avail = 20
 	}
-	if room := avail - lipgloss.Width(right) - 2; room > 0 && lipgloss.Width(hint) > room {
-		hint = truncate(hint, room)
+	right = truncate(right, avail/2)
+	room := avail - lipgloss.Width(right) - 2
+	if room < 8 {
+		room = 8
 	}
+	hint = truncate(hint, room)
 	gap := avail - lipgloss.Width(hint) - lipgloss.Width(right)
 	if gap < 1 {
 		gap = 1
 	}
 	footer := m.styles.Muted.Render(hint) + strings.Repeat(" ", gap) + m.styles.Muted.Render(right)
-	modelLine := m.styles.Muted.Render(m.app.Cfg.Provider+" · "+m.app.Cfg.Model) +
-		m.styles.Muted.Render("   ·   ↵ send")
-	return style.Render(m.input.View() + "\n" + footer + "\n" + modelLine)
+	return style.Render(m.input.View() + "\n" + footer)
 }
 
 // activityText describes what the agent is actually doing right now.
@@ -1366,7 +1435,11 @@ func (m *Model) statusView() string {
 	if gap < 1 {
 		gap = 1
 	}
-	return m.styles.StatusBar.Width(m.width).Render(left + strings.Repeat(" ", gap) + m.styles.Muted.Render(right))
+	line := left + strings.Repeat(" ", gap) + m.styles.Muted.Render(right)
+	if lipgloss.Width(line) > m.width {
+		line = truncate(stripANSI(line), m.width)
+	}
+	return m.styles.StatusBar.Width(m.width).Render(line)
 }
 
 func shortPath(p string) string {

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/nimcode/nimcode/internal/agent"
 	"github.com/nimcode/nimcode/internal/app"
 	"github.com/nimcode/nimcode/internal/bench"
@@ -820,7 +821,7 @@ func TestComposerMetrics(t *testing.T) {
 	if !strings.Contains(v, "5 chars") {
 		t.Fatal("character count missing")
 	}
-	if !strings.Contains(v, "fake-model") || !strings.Contains(v, "↵ send") {
+	if !strings.Contains(v, "fake-model") {
 		t.Fatal("model line missing")
 	}
 }
@@ -1098,5 +1099,64 @@ func TestModelAdd(t *testing.T) {
 	last := m.items[len(m.items)-1]
 	if last.kind != "error" || !strings.Contains(last.text, "already registered") {
 		t.Fatalf("duplicate model accepted: %+v", last)
+	}
+}
+
+func TestFramesFitAndShowMessages(t *testing.T) {
+	m, _ := testModel(t)
+	m.items = []chatItem{
+		{kind: "user", text: "hi"},
+		{kind: "assistant", text: "Hello! How can I help you today?"},
+	}
+	m.renderItems()
+	if !m.vp.AtBottom() {
+		t.Fatal("new messages did not auto-scroll to the bottom")
+	}
+	for _, size := range [][2]int{{80, 24}, {120, 35}, {160, 45}} {
+		frame := RenderFrame(m, size[0], size[1])
+		lines := strings.Split(frame, "\n")
+		for i, line := range lines {
+			if w := lipgloss.Width(line); w > size[0] {
+				t.Fatalf("%dx%d line %d is %d wide: %q", size[0], size[1], i, w, line)
+			}
+		}
+		if len(lines) > size[1] {
+			var numbered []string
+			for i, l := range lines {
+				numbered = append(numbered, fmt.Sprintf("%2d|%s", i, l))
+			}
+			t.Fatalf("%dx%d frame has %d lines:\n%s", size[0], size[1], len(lines), strings.Join(numbered, "\n"))
+		}
+		if !strings.Contains(frame, "hi") || !strings.Contains(frame, "How can I help") {
+			t.Fatalf("%dx%d frame is missing a message", size[0], size[1])
+		}
+	}
+}
+
+func TestComposerCompactSingleHintLine(t *testing.T) {
+	m, _ := testModel(t)
+	if h := m.composerHeight(); h != 4 {
+		t.Fatalf("empty composer height = %d, want 1 text row + border + hint", h)
+	}
+	v := m.View()
+	if strings.Contains(v, "↵ send") {
+		t.Fatal("duplicate send hint still rendered")
+	}
+	if !strings.Contains(v, "fake-model") || !strings.Contains(v, "enter send") {
+		t.Fatal("hint line must contain the hint and the model on one line")
+	}
+	m = typeText(t, m, "one")
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyCtrlJ})
+	m = typeText(t, m, "two")
+	iv := m.input.View()
+	if strings.Count(iv, "❯") != 1 {
+		t.Fatalf("prompt must appear only on the first row: %q", iv)
+	}
+	if strings.Contains(iv, "·") {
+		t.Fatalf("continuation rows must not use filler symbols: %q", iv)
+	}
+	m.input.SetValue("")
+	if h := m.composerHeight(); h != 4 {
+		t.Fatalf("composer did not shrink after send: %d", h)
 	}
 }

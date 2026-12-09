@@ -1,5 +1,4 @@
-  ◆ NimCode   + New  <ws>  ·  session-1                                  fake-model · fake ● ready  ─  □  
- ×                                                                                                                      
+ ◆ NimCode   + New  <ws>  ·  session-1                                   fake-model · fake ● ready ─  □  ×
                                  ✦      ███╗   ██╗                                              │ MODEL                 
   ███╗   ██╗                            ████╗  ██║                                              │ fake-model            
   ████╗  ██║                            ██╔██╗ ██║                                              │ PROVIDER              
@@ -33,14 +32,9 @@
                                                                                                 │                       
                                                                                                 │                       
                                                                                                 │                       
+                                                                                                │                       
 ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮      
 │  ❯ Message NimCode…  (/help for commands)                                                                      │      
-│  ·                                                                                                             │      
-│  ·                                                                                                             │      
-│  ·                                                                                                             │      
-│  ·                                                                                                             │      
-│  ·                                                                                                             │      
-│  enter send · ctrl+j newline · tab complete/focus · / commands                                                 │      
-│  fake · fake-model   ·   ↵ send                                                                                │      
+│  enter send · ctrl+j newline · tab complete/focus · / commands                              fake · fake-model  │      
 ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯      
- ● Ready │ fake │ fake-model │ ctrl+p commands                                                       <ws> 
+● Ready │ fake │ fake-model │ ctrl+p commands                                                       <ws>  

@@ -110,7 +110,7 @@ type Styles struct {
 // NewStyles builds the style set for a theme.
 func NewStyles(t Theme) Styles {
 	s := Styles{Theme: t}
-	s.Header = bgStyle(t).Foreground(color(t.FG)).Padding(0, 1)
+	s.Header = bgStyle(t).Foreground(color(t.FG))
 	s.Brand = lipgloss.NewStyle().Foreground(color(t.Accent)).Bold(true)
 	s.Tagline = lipgloss.NewStyle().Foreground(color(t.Muted)).Italic(true)
 	s.Meta = lipgloss.NewStyle().Foreground(color(t.Muted))
@@ -118,7 +118,7 @@ func NewStyles(t Theme) Styles {
 		BorderForeground(color(t.Border)).Padding(0, 1)
 	s.SideLabel = lipgloss.NewStyle().Foreground(color(t.Muted))
 	s.SideValue = lipgloss.NewStyle().Foreground(color(t.FG))
-	s.StatusBar = bgStyle(t).Foreground(color(t.Muted)).Padding(0, 1)
+	s.StatusBar = bgStyle(t).Foreground(color(t.Muted))
 	s.StatusKey = lipgloss.NewStyle().Foreground(color(t.Accent))
 	s.UserLabel = lipgloss.NewStyle().Foreground(color(t.User)).Bold(true)
 	s.User = lipgloss.NewStyle().Foreground(color(t.FG))
