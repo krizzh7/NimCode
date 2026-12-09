@@ -156,6 +156,11 @@ func (m *Model) dashboardView(width, height, top, leftW int) string {
 	add("  " + m.styles.Brand.Render("Nim") + accent.Render("Code"))
 	add("  " + m.styles.Assistant.Render("The Modern, Powerful CLI for Nim Developers."))
 	add("  " + m.styles.Muted.Render("Run commands. Manage your projects. Supercharge your workflow."))
+	add("  " + m.styles.Muted.Render("Code. Command. Create."))
+	if height >= 24 {
+		add("  " + m.styles.Muted.Render("model: "+m.app.Cfg.Model+"   ·   workspace: "+shortPath(m.app.WS.Root)))
+		add("  " + m.styles.Muted.Render("tips: /help · ctrl+p commands · ctrl+o tools · @ files"))
+	}
 	add("")
 
 	// Vertically center the composition when there is room. Padding is added

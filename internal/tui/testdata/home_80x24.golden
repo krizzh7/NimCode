@@ -13,17 +13,17 @@
   NimCode                                                                       
   The Modern, Powerful CLI for Nim Developers.                                  
   Run commands. Manage your projects. Supercharge your workflow.                
+  Code. Command. Create.                                                        
                                                                                 
    /help  Get started                                                           
    /projects  View projects                                                     
-   /tools  Explore tools                                                        
 ╭────────────────────────────────────────────────────────────────────────╮      
 │  ❯ Message NimCode…  (/help for commands)                              │      
-│  ❯                                                                     │      
-│  ❯                                                                     │      
-│  ❯                                                                     │      
-│  ❯                                                                     │      
-│  ❯                                                                     │      
+│  ·                                                                     │      
+│  ·                                                                     │      
+│  ·                                                                     │      
+│  ·                                                                     │      
+│  ·                                                                     │      
 │  enter send · ctrl+j newline · tab complete/focus · / commands         │      
 │  fake · fake-model   ·   ↵ send                                        │      
 ╰────────────────────────────────────────────────────────────────────────╯      

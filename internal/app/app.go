@@ -91,6 +91,7 @@ func New(ctx context.Context, cfg *config.Config, approver permissions.Approver)
 	}
 	a := &App{Cfg: cfg, WS: ws, Approver: approver, Metrics: metrics.New()}
 	a.Metrics.SetBudget(cfg.ContextBudget)
+	a.Metrics.SetCapacity(cfg.ModelContextWindow)
 
 	idx, ierr := ctxpkg.BuildCached(ws.Root, cfg.Exclude, ctxpkg.CachePath(cfg.DataDir(), ws.Root))
 	if ierr != nil {

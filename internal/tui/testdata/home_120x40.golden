@@ -13,20 +13,20 @@
  ⌂  Home                      NimCode                                                           │ TOKENS                
  ›_  Commands                 The Modern, Powerful CLI for Nim Developers.                      │ in 0  out 0           
  ⚒  Tools                     Run commands. Manage your projects. Supercharge your workflow.    │ CONTEXT               
- ◈  Sessions                                                                                    │ no usage yet          
- ⚙  Settings                                                                                    │ capacity unknown      
- ⓘ  About                                                                                       │ SPEED                 
+ ◈  Sessions                  Code. Command. Create.                                            │ no usage yet          
+ ⚙  Settings                  model: fake-model   ·   workspace: <ws>             │ capacity unknown      
+ ⓘ  About                     tips: /help · ctrl+p commands · ctrl+o tools · @ files            │ SPEED                 
                                                                                                 │ ttft 0s               
                                                                                                 │ 0.0 tok/s             
   ▁▃▅▇▅▃▁ ▂▄▆█▆▄▂                                                                               │ SESSION               
                                                                                                 │ 1m30s                 
   "Build faster.                                                                                │ WORKSPACE             
-  Think deeper."               /help  Get started                                               │ <ws>    
-  — NimCode                    /projects  View projects                                         │ index unavailable     
-                               /tools  Explore tools                                            │ GIT                   
-                               /run  Run anything                                               │ no repository         
-                                                                                                │ TOOLS                 
-                                                                                                │ 0 ok · 0 failed ·…    
+  Think deeper."                                                                                │ <ws>    
+  — NimCode                                                                                     │ index unavailable     
+                               /help  Get started                                               │ GIT                   
+                               /projects  View projects                                         │ no repository         
+                               /tools  Explore tools                                            │ TOOLS                 
+                               /run  Run anything                                               │ 0 ok · 0 failed ·…    
                                                                                                 │                       
                                                                                                 │                       
                                                                                                 │                       
@@ -35,11 +35,11 @@
                                                                                                 │                       
 ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮      
 │  ❯ Message NimCode…  (/help for commands)                                                                      │      
-│  ❯                                                                                                             │      
-│  ❯                                                                                                             │      
-│  ❯                                                                                                             │      
-│  ❯                                                                                                             │      
-│  ❯                                                                                                             │      
+│  ·                                                                                                             │      
+│  ·                                                                                                             │      
+│  ·                                                                                                             │      
+│  ·                                                                                                             │      
+│  ·                                                                                                             │      
 │  enter send · ctrl+j newline · tab complete/focus · / commands                                                 │      
 │  fake · fake-model   ·   ↵ send                                                                                │      
 ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯      

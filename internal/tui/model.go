@@ -168,7 +168,13 @@ func New(a *app.App, approver *Approver) *Model {
 	m.input = textarea.New()
 	m.input.Placeholder = "Message NimCode…  (/help for commands)"
 	m.input.Prompt = "❯ "
-	m.input.MaxHeight = 8
+	m.input.SetPromptFunc(2, func(line int) string {
+		if line == 0 {
+			return m.styles.Accent.Render("❯ ")
+		}
+		return m.styles.Muted.Render("· ")
+	})
+	m.input.MaxHeight = 6
 	m.input.CharLimit = 0
 	m.input.ShowLineNumbers = false
 	m.input.KeyMap.InsertNewline = key.NewBinding(key.WithKeys("ctrl+j", "alt+enter", "shift+enter"))
@@ -520,6 +526,11 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.toggleTool()
 		return m, nil
 	case "esc":
+		if m.streaming && m.cancel != nil {
+			m.cancel()
+			m.state = "cancelling"
+			return m, nil
+		}
 		m.statusMsg = ""
 		return m, nil
 	case "shift+tab":
@@ -884,7 +895,7 @@ func (m *Model) handleAgentEvent(ev agent.Event) tea.Cmd {
 		m.currentTool = ""
 		m.cancel = nil
 		m.state = string(ev.State)
-		m.activityAdd("done: " + m.state)
+		m.activityAdd("run " + m.state)
 		if m.runActive {
 			m.finishRun(m.state)
 			m.runActive = false
@@ -1286,15 +1297,22 @@ func (m *Model) composerView() string {
 	default:
 		hint = "enter send · ctrl+j newline · tab complete/focus · / commands"
 	}
-	meta := ""
+	right := ""
 	if v := m.input.Value(); v != "" {
-		meta = fmt.Sprintf("  ·  %d chars · %d line(s)", len([]rune(v)), strings.Count(v, "\n")+1)
+		right = fmt.Sprintf("%d chars · %d lines", len([]rune(v)), strings.Count(v, "\n")+1)
 	}
-	max := m.width - 12
-	if max < 20 {
-		max = 20
+	avail := m.width - 6
+	if avail < 20 {
+		avail = 20
 	}
-	footer := m.styles.Muted.Render(truncate(hint+meta, max))
+	if room := avail - lipgloss.Width(right) - 2; room > 0 && lipgloss.Width(hint) > room {
+		hint = truncate(hint, room)
+	}
+	gap := avail - lipgloss.Width(hint) - lipgloss.Width(right)
+	if gap < 1 {
+		gap = 1
+	}
+	footer := m.styles.Muted.Render(hint) + strings.Repeat(" ", gap) + m.styles.Muted.Render(right)
 	modelLine := m.styles.Muted.Render(m.app.Cfg.Provider+" · "+m.app.Cfg.Model) +
 		m.styles.Muted.Render("   ·   ↵ send")
 	return style.Render(m.input.View() + "\n" + footer + "\n" + modelLine)
@@ -1302,21 +1320,27 @@ func (m *Model) composerView() string {
 
 // activityText describes what the agent is actually doing right now.
 func (m *Model) activityText() string {
-	label := m.state
+	elapsed := time.Duration(0)
+	if m.runActive {
+		elapsed = time.Since(m.runStart)
+	}
+	verbs := []string{"Working", "Elucidating", "Coding", "Pondering", "Reasoning", "Cooking", "Analyzing", "Compiling thoughts"}
+	label := verbs[int(elapsed/(2*time.Second))%len(verbs)] + "…"
+	switch m.state {
+	case "", "idle", "reasoning", "done":
+	default:
+		label = m.state
+	}
 	icon := m.spinner.View()
 	if m.currentTool != "" {
-		label = "running " + m.currentTool
+		label = "Running tool: " + m.currentTool + "…"
 		icon = "⚙"
 	}
 	if m.approval != nil {
-		label = "awaiting approval"
+		label = "Awaiting approval…"
 		icon = "⏸"
 	}
-	elapsed := ""
-	if m.runActive {
-		elapsed = " · " + time.Since(m.runStart).Round(time.Second).String()
-	}
-	return icon + " " + label + elapsed + " · ctrl+c cancels"
+	return fmt.Sprintf("%s %s (%s · ↓ %d tokens · esc to interrupt)", icon, label, elapsed.Round(time.Second), m.runOut)
 }
 
 func (m *Model) statusView() string {
@@ -1379,8 +1403,8 @@ func (m *Model) sidebarView(width, height int) string {
 		m.styles.SideLabel.Render("TOKENS"),
 		m.val(fmt.Sprintf("in %d  out %d", m.usageIn, m.usageOut), width),
 		m.styles.SideLabel.Render("CONTEXT"),
-		m.val(contextUsage(snap.ContextTokens, snap.ContextBudget), width),
-		contextGauge(m, snap.ContextTokens, snap.ContextBudget),
+		m.val(contextUsage(snap.ContextTokens, snap.ContextCapacity), width),
+		contextGauge(m, snap.ContextTokens, snap.ContextCapacity),
 		"",
 		m.styles.SideLabel.Render("SPEED"),
 		m.val(fmt.Sprintf("ttft %s", snap.TTFT.Round(time.Millisecond)), width),

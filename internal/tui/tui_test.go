@@ -527,7 +527,7 @@ func TestDashboardAnimates(t *testing.T) {
 
 func TestContextGauge(t *testing.T) {
 	m, _ := testModel(t)
-	m.app.Metrics.SetBudget(1000)
+	m.app.Metrics.SetCapacity(1000)
 	m.app.Metrics.SetContextTokens(500)
 	if !strings.Contains(m.View(), "50%") {
 		t.Fatal("context utilization gauge missing")
@@ -921,7 +921,7 @@ func TestComposerActivity(t *testing.T) {
 	m.streaming = true
 	m.state = "reasoning"
 	m.currentTool = "read_file"
-	if v := m.View(); !strings.Contains(v, "running read_file") {
+	if v := m.View(); !strings.Contains(v, "Running tool: read_file") {
 		t.Fatal("tool activity not shown")
 	}
 	m.currentTool = ""
@@ -929,7 +929,7 @@ func TestComposerActivity(t *testing.T) {
 		t.Fatal("thinking state not shown")
 	}
 	m.approval = &permissions.Request{Tool: "write_file"}
-	if v := m.View(); !strings.Contains(v, "awaiting approval") {
+	if v := m.View(); !strings.Contains(v, "Awaiting approval") {
 		t.Fatal("approval state not shown")
 	}
 }
@@ -957,7 +957,7 @@ func TestContextMetricUnknownCapacity(t *testing.T) {
 		t.Fatalf("known capacity: %q", got)
 	}
 	m, _ := testModel(t)
-	m.app.Metrics.SetBudget(0)
+	m.app.Metrics.SetCapacity(0)
 	m.app.Metrics.SetContextTokens(500)
 	v := m.View()
 	if strings.Contains(v, "500/0") || strings.Contains(v, "500 / 0") {
