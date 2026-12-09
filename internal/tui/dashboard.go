@@ -24,7 +24,7 @@ func (m *Model) leftNavWidth() int {
 	if m.width < 100 {
 		return 0
 	}
-	return 22
+	return clamp(m.width*24/100, 18, 30)
 }
 
 // leftNavView renders the branded navigation column.
@@ -37,17 +37,28 @@ func (m *Model) leftNavView(width, height, top int) string {
 		Background(lipgloss.Color("#241640")).Padding(0, 1)
 	idle := lipgloss.NewStyle().Foreground(lipgloss.Color(t.FG)).Padding(0, 1)
 
-	lines := []string{
-		"",
-		"  " + accent.Render("◆  N"),
-		"  " + m.styles.Brand.Render("NimCode"),
-		"  " + m.styles.Muted.Render("Code. Command. Create."),
-		"",
+	mark := []string{
+		`███╗   ██╗`,
+		`████╗  ██║`,
+		`██╔██╗ ██║`,
+		`██║╚██╗██║`,
+		`██║ ╚████║`,
+		`╚═╝  ╚═══╝`,
 	}
+	lines := []string{""}
+	for _, line := range mark {
+		lines = append(lines, "  "+accent.Render(line))
+	}
+	lines = append(lines,
+		"  "+m.styles.Brand.Render("NimCode"),
+		"  "+m.styles.Muted.Render("Code. Command. Create."),
+		"",
+	)
 	items := []struct{ id, label, cmd string }{
 		{"home", "⌂  Home", ""},
 		{"commands", "›_  Commands", "palette"},
 		{"tools", "⚒  Tools", "/tools"},
+		{"sessions", "◈  Sessions", "picker"},
 		{"settings", "⚙  Settings", "settings"},
 		{"about", "ⓘ  About", "about"},
 	}
@@ -69,6 +80,9 @@ func (m *Model) leftNavView(width, height, top int) string {
 				m.panel = ""
 				m.vp.GotoTop()
 				m.statusMsg = "home"
+				return nil
+			case "picker":
+				m.openSessionPicker()
 				return nil
 			case "palette":
 				m.palette.open = true
@@ -102,17 +116,12 @@ func (m *Model) leftNavView(width, height, top int) string {
 
 // welcomeArt is an atmospheric moon-and-samurai scene drawn with block glyphs.
 var welcomeArt = []string{
-	`    ✦            ▄▄██████▄▄            ✦`,
-	`  ▄▄▄▄▄▄▄▄▄▄▄▄▄██████████████▄▄▄▄▄▄▄▄▄▄▄▄`,
-	`              ▀████████████████▀`,
-	`      ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄`,
-	`                  ▄▄███▄▄        ▄▄▄▄▄▄▄▄▄▄▄`,
-	`                 ██████████     █████████████`,
-	`                ▐██████████▌     ▀█████████▀`,
-	`                 ██████████        ███████`,
-	`                ▄██████████▄      ▄███████▄`,
-	`                 ▀███▀ ▀███▀        ▀█████▀`,
-	`        ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄`,
+	`   ✦      ███╗   ██╗`,
+	`          ████╗  ██║`,
+	`          ██╔██╗ ██║`,
+	`          ██║╚██╗██║`,
+	`          ██║ ╚████║`,
+	`          ╚═╝  ╚═══╝      ✦`,
 }
 
 // dashboardView is the cinematic welcome page shown before a conversation.
@@ -122,7 +131,7 @@ func (m *Model) dashboardView(width, height, top, leftW int) string {
 	var lines []string
 	add := func(s string) { lines = append(lines, s) }
 
-	if height >= 30 && width >= 50 {
+	if height >= 16 && width >= 30 {
 		for _, a := range welcomeArt {
 			line := a
 			// Stars twinkle on alternating animation frames.
@@ -131,6 +140,11 @@ func (m *Model) dashboardView(width, height, top, leftW int) string {
 			}
 			add("  " + m.styles.Accent.Render(strings.TrimRight(line, " ")))
 		}
+		prompt := "❯_"
+		if m.pulse%2 == 1 {
+			prompt = "❯▊"
+		}
+		add("  " + m.styles.Accent.Render(prompt) + " " + m.styles.ToolOK.Render("●") + " " + m.styles.Muted.Render("NVIDIA NIM · default provider"))
 		add("")
 	}
 	dot := "●"
@@ -143,6 +157,15 @@ func (m *Model) dashboardView(width, height, top, leftW int) string {
 	add("  " + m.styles.Assistant.Render("The Modern, Powerful CLI for Nim Developers."))
 	add("  " + m.styles.Muted.Render("Run commands. Manage your projects. Supercharge your workflow."))
 	add("")
+
+	// Vertically center the composition when there is room. Padding is added
+	// before the cards so recorded hotspot rows stay correct.
+	if height > len(lines)+4 {
+		pad := (height - (len(lines) + 4)) / 2
+		for i := 0; i < pad; i++ {
+			add("")
+		}
+	}
 
 	cards := []struct{ cmd, label string }{
 		{"/help", "Get started"},

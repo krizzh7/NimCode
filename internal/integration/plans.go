@@ -273,15 +273,20 @@ func (s *Store) ExecutePlan(ctx context.Context, planID string, applier Applier)
 	}
 	fail := func(stage string, cause error) (*Plan, error) {
 		plan.History = append(plan.History, stage+" failed: "+cause.Error())
-		if rbErr := applier.Rollback(ctx, *plan); rbErr != nil {
+		// Rollback must not inherit an expired command context.
+		rbCtx, rbCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer rbCancel()
+		if rbErr := applier.Rollback(rbCtx, *plan); rbErr != nil {
 			plan.Status = PlanNeedsManual
 			plan.History = append(plan.History, "rollback failed: "+rbErr.Error())
-		} else {
-			plan.Status = PlanRolledBack
-			plan.History = append(plan.History, "rolled back")
+			_ = s.savePlan(rbCtx, plan)
+			_ = s.recordOutcome(rbCtx, plan.ID, plan.Version, plan.Status)
+			return plan, fmt.Errorf("%s failed: %w; rollback failed: %v; manual intervention required", stage, cause, rbErr)
 		}
-		_ = s.savePlan(ctx, plan)
-		_ = s.recordOutcome(ctx, plan.ID, plan.Version, plan.Status)
+		plan.Status = PlanRolledBack
+		plan.History = append(plan.History, "rolled back")
+		_ = s.savePlan(rbCtx, plan)
+		_ = s.recordOutcome(rbCtx, plan.ID, plan.Version, plan.Status)
 		return plan, fmt.Errorf("%s failed: %w", stage, cause)
 	}
 	if err := applier.Apply(ctx, *plan); err != nil {

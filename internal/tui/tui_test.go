@@ -679,20 +679,31 @@ func TestHoverElevation(t *testing.T) {
 	}
 }
 
-func TestUpdateNotice(t *testing.T) {
+func TestUpdateNotificationPanel(t *testing.T) {
 	m, _ := testModel(t)
-	m, _ = step(t, m, updateMsg{info: update.Info{Current: "3.2.0-dev", Latest: "9.9.9", URL: "https://example.com/rel", Newer: true}})
-	last := m.items[len(m.items)-1]
-	if last.kind != "notice" || !strings.Contains(last.text, "Update available") || !strings.Contains(last.text, "9.9.9") {
-		t.Fatalf("update notice: %+v", last)
+	m, _ = step(t, m, updateMsg{info: update.Info{Current: "3.2.0-dev", Latest: "4.0.0", URL: "https://example.com/rel", Newer: true}})
+	v := m.View()
+	for _, want := range []string{"Update available", "3.2.0-dev", "4.0.0", "nimcode update"} {
+		if !strings.Contains(v, want) {
+			t.Fatalf("update panel missing %q", want)
+		}
 	}
-	before := len(m.items)
-	m, _ = step(t, m, updateMsg{info: update.Info{Current: "3.2.0-dev", Latest: "3.1.0"}})
-	if len(m.items) != before {
-		t.Fatal("notice shown when no update is available")
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("u"), Alt: true})
+	if strings.Contains(m.View(), "Update available") {
+		t.Fatal("alt+u did not dismiss the panel")
+	}
+	// Re-delivery of the same version must not reappear.
+	m, _ = step(t, m, updateMsg{info: update.Info{Current: "3.2.0-dev", Latest: "4.0.0", Newer: true}})
+	if strings.Contains(m.View(), "Update available") {
+		t.Fatal("dismissed notification reappeared")
+	}
+	// No panel when up to date.
+	m2, _ := testModel(t)
+	m2, _ = step(t, m2, updateMsg{info: update.Info{Current: "4.0.0", Latest: "4.0.0"}})
+	if strings.Contains(m2.View(), "Update available") {
+		t.Fatal("panel shown when up to date")
 	}
 }
-
 func TestIntegrationAndContinuityViews(t *testing.T) {
 	m, _ := testModel(t)
 	m.openContinuityView()
@@ -804,8 +815,12 @@ func TestHeaderShowsSessionAlias(t *testing.T) {
 func TestComposerMetrics(t *testing.T) {
 	m, _ := testModel(t)
 	m = typeText(t, m, "hello")
-	if !strings.Contains(m.View(), "5 chars") {
+	v := m.View()
+	if !strings.Contains(v, "5 chars") {
 		t.Fatal("character count missing")
+	}
+	if !strings.Contains(v, "fake-model") || !strings.Contains(v, "↵ send") {
+		t.Fatal("model line missing")
 	}
 }
 
@@ -898,5 +913,135 @@ func TestRunSummaryAndHistory(t *testing.T) {
 	last := m.items[len(m.items)-1]
 	if !strings.Contains(last.text, "explain the parser") {
 		t.Fatalf("/runs output: %q", last.text)
+	}
+}
+
+func TestComposerActivity(t *testing.T) {
+	m, _ := testModel(t)
+	m.streaming = true
+	m.state = "reasoning"
+	m.currentTool = "read_file"
+	if v := m.View(); !strings.Contains(v, "running read_file") {
+		t.Fatal("tool activity not shown")
+	}
+	m.currentTool = ""
+	if v := m.View(); !strings.Contains(v, "reasoning") {
+		t.Fatal("thinking state not shown")
+	}
+	m.approval = &permissions.Request{Tool: "write_file"}
+	if v := m.View(); !strings.Contains(v, "awaiting approval") {
+		t.Fatal("approval state not shown")
+	}
+}
+
+func TestLogoIsVisibleInNavigation(t *testing.T) {
+	m, _ := testModel(t)
+	if v := m.View(); !strings.Contains(v, "███╗") {
+		t.Fatal("NimCode monogram is not visible in the interface")
+	}
+	// It must still render in a shorter terminal on the dashboard.
+	m, _ = step(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
+	if v := m.View(); !strings.Contains(v, "███╗") {
+		t.Fatal("monogram missing at 80x24")
+	}
+}
+
+func TestContextMetricUnknownCapacity(t *testing.T) {
+	if got := contextUsage(500, 0); strings.Contains(got, "/") || !strings.Contains(got, "500") {
+		t.Fatalf("unknown capacity rendered as a ratio: %q", got)
+	}
+	if got := contextUsage(0, 0); got != "no usage yet" {
+		t.Fatalf("empty usage: %q", got)
+	}
+	if got := contextUsage(500, 1000); got != "500 / 1000" {
+		t.Fatalf("known capacity: %q", got)
+	}
+	m, _ := testModel(t)
+	m.app.Metrics.SetBudget(0)
+	m.app.Metrics.SetContextTokens(500)
+	v := m.View()
+	if strings.Contains(v, "500/0") || strings.Contains(v, "500 / 0") {
+		t.Fatal("invalid used/0 ratio rendered")
+	}
+	if !strings.Contains(v, "capacity unknown") {
+		t.Fatal("unknown capacity is not labeled")
+	}
+}
+
+func TestResponsiveWidths(t *testing.T) {
+	m, _ := testModel(t)
+	for _, tc := range []struct{ width, lmin, lmax, rmin, rmax int }{
+		{80, 0, 0, 0, 0},
+		{100, 18, 30, 24, 38},
+		{120, 18, 30, 24, 38},
+		{160, 18, 30, 24, 38},
+	} {
+		m.width = tc.width
+		l, r := m.leftNavWidth(), m.sidebarWidth()
+		if l < tc.lmin || l > tc.lmax || r < tc.rmin || r > tc.rmax {
+			t.Fatalf("width %d: left=%d right=%d", tc.width, l, r)
+		}
+		if l+r >= tc.width {
+			t.Fatalf("width %d: panels consume the terminal (%d+%d)", tc.width, l, r)
+		}
+	}
+}
+
+func TestErrorClassificationAndPanel(t *testing.T) {
+	cases := map[string]string{
+		"provider returned HTTP 401: unauthorized": "Authentication",
+		"HTTP 429 rate limit exceeded":             "Rate limited",
+		"maximum context length exceeded":          "Context limit",
+		"context deadline exceeded":                "timed out",
+		"dial tcp: connection refused":             "Network",
+		"model not found (404)":                    "Model or endpoint",
+		"weird internal failure":                   "Execution failed",
+	}
+	for text, want := range cases {
+		title, cause, action := classifyError(text)
+		if !strings.Contains(title, want) {
+			t.Fatalf("%q classified as %q, want %q", text, title, want)
+		}
+		if cause != text || action == "" {
+			t.Fatalf("classification lost detail for %q: %q %q", text, cause, action)
+		}
+	}
+	m, _ := testModel(t)
+	m.items = []chatItem{{kind: "error", text: "provider returned HTTP 401: unauthorized"}}
+	m.renderItems()
+	v := m.View()
+	if !strings.Contains(v, "Authentication failed") || !strings.Contains(v, "Suggested action") {
+		t.Fatal("error panel not rendered with an action")
+	}
+}
+
+func TestStatusBarStates(t *testing.T) {
+	m, _ := testModel(t)
+	if v := m.View(); !strings.Contains(v, "Ready") {
+		t.Fatal("idle state missing")
+	}
+	m.streaming = true
+	m.runActive = true
+	m.runStart = time.Now().Add(-3 * time.Second)
+	m.runTools = 2
+	v := m.View()
+	if !strings.Contains(v, "Working") || !strings.Contains(v, "2 tools") {
+		t.Fatal("working state missing tool count")
+	}
+	m.streaming = false
+	m.lastError = true
+	m.state = "failed"
+	if v := m.View(); !strings.Contains(v, "Failed") {
+		t.Fatal("failed state missing")
+	}
+}
+
+func TestSessionsNavOpensPicker(t *testing.T) {
+	m, _ := testModel(t)
+	_ = m.View()
+	h := findHotspot(t, m, "nav-sessions")
+	m, _ = step(t, m, tea.MouseMsg{X: h.x0, Y: h.y0, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	if !m.pickerOpen {
+		t.Fatal("sessions navigation did not open the picker")
 	}
 }

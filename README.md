@@ -408,6 +408,7 @@ Full 4.0 status, including verified versus unverified capabilities, is in
 | Changelog | [CHANGELOG.md](CHANGELOG.md) |
 | Sharing & licensing | [docs/sharing-nimcode.md](docs/sharing-nimcode.md) · [docs/licensing.md](docs/licensing.md) |
 | Support | [SUPPORT.md](SUPPORT.md) |
+| TUI reference | [docs/tui.md](docs/tui.md) |
 | Context & continuity | [docs/context-continuity.md](docs/context-continuity.md) · [docs/session-memory.md](docs/session-memory.md) |
 | Compaction | [docs/context-compaction.md](docs/context-compaction.md) |
 | Session management | [docs/session-management.md](docs/session-management.md) |
