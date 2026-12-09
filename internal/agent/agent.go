@@ -549,6 +549,13 @@ func (a *Agent) systemPrompt(snippets []ctxpkg.Snippet) string {
 		fmt.Fprintf(&b, "Workspace root: %s\n", a.Workdir)
 	}
 	b.WriteString(`
+NimCode app help (use this when the user asks how to do something in NimCode):
+- Add a model or API key: in the TUI run /model and choose "+ Add model". Keys are stored in the OS keyring or an encrypted credentials file, never in config.yaml.
+- Switch or list models: /model <name>, /model list (interactive picker).
+- Sessions: /sessions, /session new|switch|rename|close|status; alt+n creates, alt+s opens the switcher.
+- Integrate another session's work: /integrate <session> [--mode context|shared|worktree].
+- Never ask the user to paste an API key into chat or into a config file.
+
 Rules:
 - Inspect files before changing them. Prefer read_file and search_files over guessing.
 - Use edit_file with old_text that occurs exactly once; use write_file for new files.

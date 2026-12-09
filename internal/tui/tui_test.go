@@ -1505,3 +1505,19 @@ func TestAddModelFormStoresKeySafely(t *testing.T) {
 		t.Fatalf("toast: %q", m.statusMsg)
 	}
 }
+
+func TestModelModalFramesFit(t *testing.T) {
+	for _, size := range [][2]int{{80, 24}, {120, 35}, {160, 45}} {
+		m, _ := testModel(t)
+		m.ready = true
+		m.width, m.height = size[0], size[1]
+		m.layout()
+		m.openModelPicker()
+		frame := RenderFrame(m, size[0], size[1])
+		for i, line := range strings.Split(frame, "\n") {
+			if w := lipgloss.Width(line); w > size[0] {
+				t.Fatalf("%dx%d line %d is %d wide", size[0], size[1], i, w)
+			}
+		}
+	}
+}

@@ -91,3 +91,17 @@ func TestProjectMemoryInSystemPrompt(t *testing.T) {
 		t.Fatalf("memory not in system prompt: %+v", msgs[0])
 	}
 }
+
+func TestSystemPromptIncludesAppHelp(t *testing.T) {
+	p := newFake([]provider.Event{text("ok")})
+	a, _, _ := testAgent(t, p, autoEngine(), nil)
+	if err := a.Run(context.Background(), "how do I add a model?", nil); err != nil {
+		t.Fatal(err)
+	}
+	system := p.requests()[0].Messages[0].Content
+	for _, want := range []string{"/model", "Add model", "keyring", "never in config.yaml", "/integrate"} {
+		if !strings.Contains(system, want) {
+			t.Fatalf("system prompt missing %q", want)
+		}
+	}
+}
