@@ -69,7 +69,7 @@ type Spec struct {
 // Specs is the command catalog.
 var Specs = []Spec{
 	{Name: "help", Usage: "/help", Help: "show commands and keybindings"},
-	{Name: "model", Usage: "/model [name]", Help: "show or switch the model"},
+	{Name: "model", Usage: "/model [list|current|add <name>|--force <name>|<name>]", Help: "show, register, or switch the model"},
 	{Name: "provider", Usage: "/provider [name]", Help: "show or switch the provider (restarts the client)"},
 	{Name: "theme", Usage: "/theme [mocha|tokyo|mono]", Help: "switch the color theme"},
 	{Name: "agent", Usage: "/agent", Help: "enter autonomous agent mode"},
@@ -105,6 +105,7 @@ var Specs = []Spec{
 	{Name: "shared", Usage: "/shared [token-budget]", Help: "show shared cross-session project context"},
 	{Name: "integrate", Usage: "/integrate [create|join|message|status|tasks|history]", Help: "multi-session integration group"},
 	{Name: "worktrees", Usage: "/worktrees", Help: "session worktree dashboard"},
+	{Name: "models", Usage: "/models", Help: "open the model manager"},
 	{Name: "providers", Usage: "/providers", Help: "provider, model, and key health panel"},
 	{Name: "keys", Usage: "/keys", Help: "stored credential names (values never shown)"},
 	{Name: "sessions", Usage: "/sessions", Help: "list all sessions with aliases and status"},

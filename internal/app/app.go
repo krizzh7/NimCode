@@ -56,6 +56,9 @@ type App struct {
 	Git         *gitx.Repo
 	Session     *sessions.Session
 	Approver    permissions.Approver
+	LastNotice  string
+	modelsMu    sync.Mutex
+	modelsCache map[string]modelsEntry
 	Recovery    *recovery.Engine
 	Team        *orchestra.Orchestrator
 	mcpServers  []mcpServer
@@ -148,6 +151,7 @@ func New(ctx context.Context, cfg *config.Config, approver permissions.Approver)
 	if err := a.registerProviderPreset(cfg.Provider, cfg.BaseURL, reqTimeout); err != nil {
 		return nil, err
 	}
+	a.Metrics.SetCapacity(a.ModelContextWindow(cfg.Model))
 	prov, err := BuildProvider(cfg, a.Metrics.AddRetry, a.keySource())
 	if err != nil {
 		return nil, err
@@ -698,19 +702,25 @@ func (a *App) SwitchProvider(name string) error {
 	if !ok {
 		return fmt.Errorf("unknown provider %q", name)
 	}
-	a.Cfg.Provider = strings.ToLower(strings.TrimSpace(name))
-	a.Cfg.Model = preset.Model
-	a.Cfg.BaseURL = preset.BaseURL
-	a.Cfg.APIKeyEnv = preset.KeyEnv
-	reqTimeout, terr := a.Cfg.RequestTimeoutDuration()
+	// Build against a candidate config first; only apply it when valid.
+	candidate := *a.Cfg
+	candidate.Provider = strings.ToLower(strings.TrimSpace(name))
+	candidate.Model = preset.Model
+	candidate.BaseURL = preset.BaseURL
+	candidate.APIKeyEnv = preset.KeyEnv
+	reqTimeout, terr := candidate.RequestTimeoutDuration()
 	if terr != nil {
 		return terr
 	}
-	if err := a.registerProviderPreset(a.Cfg.Provider, a.Cfg.BaseURL, reqTimeout); err != nil {
+	prov, err := BuildProvider(&candidate, a.Metrics.AddRetry, a.keySource())
+	if err != nil {
 		return err
 	}
-	prov, err := BuildProvider(a.Cfg, a.Metrics.AddRetry, a.keySource())
-	if err != nil {
+	a.Cfg.Provider = candidate.Provider
+	a.Cfg.Model = candidate.Model
+	a.Cfg.BaseURL = candidate.BaseURL
+	a.Cfg.APIKeyEnv = candidate.APIKeyEnv
+	if err := a.registerProviderPreset(a.Cfg.Provider, a.Cfg.BaseURL, reqTimeout); err != nil {
 		return err
 	}
 	a.Provider = prov
@@ -1122,4 +1132,25 @@ func (a *App) keySource() func() (string, error) {
 		}
 		return a.Credentials.Get(k.CredentialRef)
 	}
+}
+
+// RegisterModel adds a model to the session configuration and provider
+// registry. It is in-memory unless the user also updates the config file.
+func (a *App) RegisterModel(name string) error {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return fmt.Errorf("model name is empty")
+	}
+	for _, x := range a.Cfg.Models {
+		if x == name {
+			return fmt.Errorf("model %q is already registered", name)
+		}
+	}
+	a.Cfg.Models = append(a.Cfg.Models, name)
+	if a.Providers != nil {
+		if err := a.Providers.AddModel(a.Cfg.Provider, providers.Model{ID: name, Enabled: true}); err != nil && !strings.Contains(err.Error(), "already exists") {
+			return err
+		}
+	}
+	return nil
 }

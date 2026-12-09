@@ -44,6 +44,8 @@ type flags struct {
 	theme      string
 	logLevel   string
 	maxSteps   int
+	dumpFrame  bool
+	dumpSize   string
 }
 
 var fl flags
@@ -85,6 +87,8 @@ func newRoot() *cobra.Command {
 	pf.StringVar(&fl.theme, "theme", "", "theme: mocha, tokyo, mono")
 	pf.StringVar(&fl.logLevel, "log-level", "", "log level: debug, info, warn, error")
 	pf.IntVar(&fl.maxSteps, "max-steps", 0, "maximum agent steps per task")
+	pf.BoolVar(&fl.dumpFrame, "dump-frame", false, "render one TUI frame to stdout and exit (debug)")
+	pf.StringVar(&fl.dumpSize, "size", "120x35", "frame size for --dump-frame, e.g. 80x24")
 
 	root.AddCommand(newRun(), newTeam(), newReviewCmd(), newVerifyCmd(), newMemoryCmd(), newBenchmarkCmd(), newCompareCmd(), newDepsCmd(), newProviderCmd(), newKeysCmd(), newWorktreeCmd(), newUpdateCmd(), newInit(), newConfigCmd(), newDoctor(), newSessions(), newVersion())
 	return root
@@ -1062,6 +1066,16 @@ func runTUI(cmd *cobra.Command) error {
 	defer a.Close()
 
 	model := tui.New(a, approver)
+	if fl.dumpFrame {
+		width, height := 120, 35
+		if fl.dumpSize != "" {
+			if _, err := fmt.Sscanf(fl.dumpSize, "%dx%d", &width, &height); err != nil || width < 20 || height < 8 {
+				return fmt.Errorf("invalid --size %q (want WxH, minimum 20x8)", fl.dumpSize)
+			}
+		}
+		fmt.Fprint(cmd.OutOrStdout(), tui.RenderFrame(model, width, height))
+		return nil
+	}
 	p := tea.NewProgram(model, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	_, err = p.Run()
 	return err

@@ -16,8 +16,10 @@ const maxSSELine = 8 << 20
 
 type rawChoice struct {
 	Delta struct {
-		Content   json.RawMessage `json:"content"`
-		ToolCalls []rawToolCall   `json:"tool_calls"`
+		Content          json.RawMessage `json:"content"`
+		ToolCalls        []rawToolCall   `json:"tool_calls"`
+		ReasoningContent string          `json:"reasoning_content"`
+		Reasoning        string          `json:"reasoning"`
 	} `json:"delta"`
 	Message struct {
 		Content   json.RawMessage `json:"content"`
@@ -127,6 +129,11 @@ func decodeEnvelope(payload string) (provider.Event, error) {
 		return provider.Event{}, err
 	}
 	ev.Text = text
+	if ch.Delta.ReasoningContent != "" {
+		ev.Reasoning = ch.Delta.ReasoningContent
+	} else {
+		ev.Reasoning = ch.Delta.Reasoning
+	}
 	ev.ToolDeltas = toolDeltas(tools)
 	return ev, nil
 }
@@ -159,7 +166,7 @@ func ParseSSE(r io.Reader, fn func(provider.Event) error) error {
 		if ev.Finish != "" {
 			sawFinish = true
 		}
-		if ev.Text == "" && len(ev.ToolDeltas) == 0 && ev.Usage == nil && ev.Finish == "" {
+		if ev.Text == "" && ev.Reasoning == "" && len(ev.ToolDeltas) == 0 && ev.Usage == nil && ev.Finish == "" {
 			return nil
 		}
 		return fn(ev)

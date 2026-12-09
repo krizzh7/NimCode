@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/nimcode/nimcode/internal/config"
 	"github.com/nimcode/nimcode/internal/continuity"
 	"github.com/nimcode/nimcode/internal/conv"
 	"github.com/nimcode/nimcode/internal/portability"
@@ -50,6 +51,11 @@ func (a *App) SwitchModelWithContext(ctx context.Context, model string) (portabi
 	pkg := a.packForModel(ctx, model)
 	if err := a.SwitchModel(model); err != nil {
 		return pkg, err
+	}
+	a.Metrics.SetCapacity(a.ModelContextWindow(model))
+	// Persist only after a validated switch; failures are reported, not fatal.
+	if err := config.SetModel(a.Cfg.ConfigPath, model); err != nil {
+		a.LastNotice = "model switched but config could not be saved: " + err.Error()
 	}
 	return pkg, nil
 }

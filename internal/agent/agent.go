@@ -8,6 +8,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -54,6 +55,7 @@ type EventKind string
 
 const (
 	EventText      EventKind = "text"
+	EventReasoning EventKind = "reasoning"
 	EventNotice    EventKind = "notice"
 	EventToolStart EventKind = "tool_start"
 	EventToolEnd   EventKind = "tool_end"
@@ -98,6 +100,11 @@ type Agent struct {
 	// HistoryBudget is an approximate token budget for conversation history.
 	// Zero disables automatic compaction.
 	HistoryBudget int
+	// Last request context breakdown (estimated tokens).
+	SystemTokens  int
+	ToolTokens    int
+	HistoryTokens int
+	SnippetTokens int
 	// ResponseFormat requests provider-native structured output when the
 	// endpoint supports it. The client downgrades gracefully if it does not.
 	ResponseFormat map[string]any
@@ -283,9 +290,6 @@ func (a *Agent) Run(ctx context.Context, prompt string, em func(Event)) error {
 	if a.Context != nil {
 		emitState(em, StateContext)
 		snippets, _ = a.Context.Pack(prompt, pinnedPaths(prompt, a.Context.Index))
-		if a.Metrics != nil {
-			a.Metrics.SetContextTokens(tokensOf(snippets))
-		}
 	}
 
 	seenCalls := map[string]bool{}
@@ -302,6 +306,16 @@ func (a *Agent) Run(ctx context.Context, prompt string, em func(Event)) error {
 		req := provider.Request{Model: a.Provider.Model(), Messages: msgs, Temperature: 0.2, ResponseFormat: a.ResponseFormat}
 		if a.Provider.Capabilities().Tools && !a.DisableTools {
 			req.Tools = a.definitions()
+		}
+		a.SystemTokens = estimateMessage(msgs[0])
+		a.HistoryTokens = estimateMessages(msgs[1:])
+		a.ToolTokens = estimateTools(req.Tools)
+		a.SnippetTokens = 0
+		for _, sn := range snippets {
+			a.SnippetTokens += sn.Tokens
+		}
+		if a.Metrics != nil {
+			a.Metrics.SetContextTokens(a.SystemTokens + a.ToolTokens + a.HistoryTokens + a.SnippetTokens)
 		}
 		start := time.Now()
 		stream, err := a.Provider.Chat(ctx, req)
@@ -474,13 +488,20 @@ func (a *Agent) consume(ctx context.Context, stream provider.Stream, em func(Eve
 			text.WriteString(ev.Text)
 			emit(em, Event{Kind: EventText, Text: ev.Text})
 		}
+		if ev.Reasoning != "" {
+			emit(em, Event{Kind: EventReasoning, Text: ev.Reasoning})
+		}
 		for _, d := range ev.ToolDeltas {
 			acc.add(d)
 		}
 		if ev.Usage != nil {
+			// Providers may repeat cumulative usage in every chunk; keep only
+			// the final object and emit it once after the stream ends.
 			usage = ev.Usage
-			emit(em, Event{Kind: EventUsage, Usage: ev.Usage})
 		}
+	}
+	if usage != nil {
+		emit(em, Event{Kind: EventUsage, Usage: usage})
 	}
 	return text.String(), acc.calls(), usage, nil
 }
@@ -581,10 +602,15 @@ Report findings grouped by severity (critical/high/medium/low) with file:line re
 	return b.String()
 }
 
-func tokensOf(s []ctxpkg.Snippet) int {
+func estimateTools(defs []provider.ToolDef) int {
 	n := 0
-	for _, x := range s {
-		n += x.Tokens
+	for _, d := range defs {
+		n += len(d.Name+d.Description)/4 + 4
+		if d.Parameters != nil {
+			if raw, err := json.Marshal(d.Parameters); err == nil {
+				n += len(raw) / 4
+			}
+		}
 	}
 	return n
 }

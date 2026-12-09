@@ -3,12 +3,14 @@ package tui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/nimcode/nimcode/internal/agent"
 	"github.com/nimcode/nimcode/internal/app"
 	"github.com/nimcode/nimcode/internal/bench"
@@ -527,7 +529,7 @@ func TestDashboardAnimates(t *testing.T) {
 
 func TestContextGauge(t *testing.T) {
 	m, _ := testModel(t)
-	m.app.Metrics.SetBudget(1000)
+	m.app.Metrics.SetCapacity(1000)
 	m.app.Metrics.SetContextTokens(500)
 	if !strings.Contains(m.View(), "50%") {
 		t.Fatal("context utilization gauge missing")

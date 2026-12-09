@@ -8,19 +8,20 @@ import (
 
 // Snapshot is a point-in-time copy of session measurements.
 type Snapshot struct {
-	TTFT          time.Duration
-	Latency       time.Duration
-	TokensPerSec  float64
-	InputTokens   int
-	OutputTokens  int
-	ToolTime      time.Duration
-	Retries       int
-	Failures      int
-	ContextTokens int
-	ContextBudget int
-	SessionStart  time.Time
-	IndexDuration time.Duration
-	LastRequestAt time.Time
+	TTFT            time.Duration
+	Latency         time.Duration
+	TokensPerSec    float64
+	InputTokens     int
+	OutputTokens    int
+	ToolTime        time.Duration
+	Retries         int
+	Failures        int
+	ContextTokens   int
+	ContextBudget   int
+	ContextCapacity int
+	SessionStart    time.Time
+	IndexDuration   time.Duration
+	LastRequestAt   time.Time
 }
 
 // Metrics accumulates session measurements. It is safe for concurrent use.
@@ -38,6 +39,13 @@ func New() *Metrics {
 func (m *Metrics) SetBudget(n int) {
 	m.mu.Lock()
 	m.snap.ContextBudget = n
+	m.mu.Unlock()
+}
+
+// SetCapacity records the selected model's context window when known.
+func (m *Metrics) SetCapacity(n int) {
+	m.mu.Lock()
+	m.snap.ContextCapacity = n
 	m.mu.Unlock()
 }
 

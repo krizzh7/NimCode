@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/nimcode/nimcode/internal/permissions"
@@ -54,5 +55,30 @@ func TestSessionSwitchPreservesHistory(t *testing.T) {
 	}
 	if err := a.CloseSession(ctx, "architect"); err == nil {
 		t.Fatal("active session was closable")
+	}
+}
+
+func TestSwitchSessionFallsBackFromUnavailableModel(t *testing.T) {
+	cfg := testConfig(t, "http://127.0.0.1:1")
+	a, err := New(context.Background(), cfg, permissions.PolicyApprover{Auto: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	ctx := context.Background()
+	before := a.Cfg.Model
+	sess := a.Session
+	sess.Model = "ghost-model"
+	if err := a.Store.Update(ctx, sess); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.SwitchSession(ctx, sess.ID); err != nil {
+		t.Fatal(err)
+	}
+	if a.Cfg.Model != before {
+		t.Fatalf("invalid saved model was applied: %q", a.Cfg.Model)
+	}
+	if !strings.Contains(a.LastNotice, "unavailable") {
+		t.Fatalf("no visible notice: %q", a.LastNotice)
 	}
 }

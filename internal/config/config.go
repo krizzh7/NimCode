@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -130,33 +131,35 @@ type WorkspaceOptions struct {
 
 // Config is the fully resolved application configuration.
 type Config struct {
-	Provider         string           `mapstructure:"provider"`
-	Model            string           `mapstructure:"model"`
-	BaseURL          string           `mapstructure:"base_url"`
-	APIKeyEnv        string           `mapstructure:"api_key_env"`
-	Workspace        string           `mapstructure:"workspace"`
-	Theme            string           `mapstructure:"theme"`
-	Sidebar          bool             `mapstructure:"sidebar"`
-	AutoApprove      bool             `mapstructure:"auto_approve"`
-	ShellTimeout     string           `mapstructure:"shell_timeout"`
-	RequestTimeout   string           `mapstructure:"request_timeout"`
-	MaxSteps         int              `mapstructure:"max_steps"`
-	MaxStalledSteps  int              `mapstructure:"max_stalled_steps"`
-	ContextBudget    int              `mapstructure:"context_budget"`
-	HistoryBudget    int              `mapstructure:"history_budget"`
-	Exclude          []string         `mapstructure:"exclude"`
-	LogLevel         string           `mapstructure:"log_level"`
-	Models           []string         `mapstructure:"models"`
-	ReviewerModel    string           `mapstructure:"reviewer_model"`
-	ReviewerProvider string           `mapstructure:"reviewer_provider"`
-	Team             TeamConfig       `mapstructure:"team"`
-	MCP              MCPConfig        `mapstructure:"mcp"`
-	Plugins          PluginsConfig    `mapstructure:"plugins"`
-	Docker           DockerConfig     `mapstructure:"docker"`
-	Permissions      PermissionConfig `mapstructure:"permissions"`
-	Session          SessionConfig    `mapstructure:"session"`
-	WorkspaceOpts    WorkspaceOptions `mapstructure:"workspace_options"`
-	ConfigPath       string           `mapstructure:"-"`
+	Provider            string           `mapstructure:"provider"`
+	Model               string           `mapstructure:"model"`
+	BaseURL             string           `mapstructure:"base_url"`
+	APIKeyEnv           string           `mapstructure:"api_key_env"`
+	Workspace           string           `mapstructure:"workspace"`
+	Theme               string           `mapstructure:"theme"`
+	Sidebar             bool             `mapstructure:"sidebar"`
+	AutoApprove         bool             `mapstructure:"auto_approve"`
+	ShellTimeout        string           `mapstructure:"shell_timeout"`
+	RequestTimeout      string           `mapstructure:"request_timeout"`
+	MaxSteps            int              `mapstructure:"max_steps"`
+	MaxStalledSteps     int              `mapstructure:"max_stalled_steps"`
+	ContextBudget       int              `mapstructure:"context_budget"`
+	ModelContextWindow  int              `mapstructure:"model_context_window"`
+	ModelContextWindows map[string]int   `mapstructure:"model_context_windows"`
+	HistoryBudget       int              `mapstructure:"history_budget"`
+	Exclude             []string         `mapstructure:"exclude"`
+	LogLevel            string           `mapstructure:"log_level"`
+	Models              []string         `mapstructure:"models"`
+	ReviewerModel       string           `mapstructure:"reviewer_model"`
+	ReviewerProvider    string           `mapstructure:"reviewer_provider"`
+	Team                TeamConfig       `mapstructure:"team"`
+	MCP                 MCPConfig        `mapstructure:"mcp"`
+	Plugins             PluginsConfig    `mapstructure:"plugins"`
+	Docker              DockerConfig     `mapstructure:"docker"`
+	Permissions         PermissionConfig `mapstructure:"permissions"`
+	Session             SessionConfig    `mapstructure:"session"`
+	WorkspaceOpts       WorkspaceOptions `mapstructure:"workspace_options"`
+	ConfigPath          string           `mapstructure:"-"`
 }
 
 // Overrides are values set explicitly on the command line.
@@ -225,7 +228,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("base_url", "")
 	v.SetDefault("api_key_env", "")
 	v.SetDefault("workspace", "")
-	v.SetDefault("theme", "obsidian")
+	v.SetDefault("theme", "navy")
 	v.SetDefault("sidebar", true)
 	v.SetDefault("auto_approve", false)
 	v.SetDefault("shell_timeout", "30s")
@@ -233,6 +236,8 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("max_steps", 0)
 	v.SetDefault("max_stalled_steps", 5)
 	v.SetDefault("context_budget", 0)
+	v.SetDefault("model_context_window", 0)
+	v.SetDefault("model_context_windows", map[string]int{})
 	v.SetDefault("history_budget", 0)
 	v.SetDefault("exclude", []string{".git", "node_modules", "vendor", "dist", ".nimcode"})
 	v.SetDefault("log_level", "info")
@@ -355,6 +360,11 @@ func applyEnv(c *Config) {
 			c.MaxStalledSteps = n
 		}
 	}
+	if v := os.Getenv("NIMCODE_MODEL_CONTEXT_WINDOW"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			c.ModelContextWindow = n
+		}
+	}
 	if v := os.Getenv("NIMCODE_CONTEXT_BUDGET"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil {
 			c.ContextBudget = n
@@ -430,8 +440,12 @@ func (c *Config) normalize() {
 
 func normalizeTheme(theme string) string {
 	switch strings.ToLower(strings.TrimSpace(theme)) {
-	case "", "obsidian", "violet":
+	case "", "navy":
+		return "navy"
+	case "obsidian", "violet":
 		return "obsidian"
+	case "terminal", "light":
+		return strings.ToLower(strings.TrimSpace(theme))
 	case "mocha", "catppuccin", "catppuccin-mocha":
 		return "mocha"
 	case "tokyo", "tokyo-night", "tokyonight":
@@ -464,7 +478,7 @@ func (c *Config) Validate() error {
 		problems = append(problems, err.Error())
 	}
 	switch c.Theme {
-	case "obsidian", "mocha", "tokyo", "mono":
+	case "navy", "terminal", "light", "obsidian", "mocha", "tokyo", "mono":
 	default:
 		problems = append(problems, fmt.Sprintf("theme %q is not obsidian, mocha, tokyo, or mono", c.Theme))
 	}
@@ -473,6 +487,14 @@ func (c *Config) Validate() error {
 	}
 	if c.MaxStalledSteps < 0 || c.MaxStalledSteps > 100 {
 		problems = append(problems, "max_stalled_steps must be 0 (disabled) or between 1 and 100")
+	}
+	if c.ModelContextWindow < 0 {
+		problems = append(problems, "model_context_window must be 0 (unknown) or a positive token count")
+	}
+	for model, n := range c.ModelContextWindows {
+		if n <= 0 {
+			problems = append(problems, fmt.Sprintf("model_context_windows.%s must be a positive token count", model))
+		}
 	}
 	if c.ContextBudget != 0 && (c.ContextBudget < 1000 || c.ContextBudget > 200000) {
 		problems = append(problems, "context_budget must be 0 (unlimited) or between 1000 and 200000")
@@ -712,7 +734,7 @@ model: nvidia/nemotron-3.5-lightning-30b-a3b
 base_url: https://integrate.api.nvidia.com/v1
 api_key_env: NVIDIA_API_KEY
 workspace: ""
-theme: obsidian
+theme: navy
 sidebar: true
 auto_approve: false
 shell_timeout: 30s
@@ -720,6 +742,8 @@ request_timeout: 5m
 max_steps: 0            # 0 = unlimited
 max_stalled_steps: 5    # 0 disables no-progress protection
 context_budget: 0       # 0 = no NimCode-imposed limit
+model_context_window: 0 # 0 = unknown; set to the model's real window
+model_context_windows: {} # per-model overrides, e.g. {nemotron: 128000}
 history_budget: 24000
 log_level: info
 reviewer_model: ""
@@ -773,4 +797,53 @@ func InitFile(path string) error {
 		return err
 	}
 	return os.WriteFile(path, []byte(ExampleYAML()), 0o600)
+}
+
+// SetModel updates the model entry in an existing YAML config file without
+// disturbing other settings or comments. A missing file is a no-op (the
+// session database is the runtime source of truth in that case).
+func SetModel(path, model string) error {
+	if path == "" {
+		return nil
+	}
+	path = Expand(path)
+	info, err := os.Stat(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	re := regexp.MustCompile(`(?m)^(\s*model:\s*).*$`)
+	model = strings.TrimSpace(model)
+	if re.Match(data) {
+		data = re.ReplaceAll(data, []byte("${1}"+model))
+	} else {
+		if len(data) > 0 && data[len(data)-1] != '\n' {
+			data = append(data, '\n')
+		}
+		data = append(data, []byte("model: "+model+"\n")...)
+	}
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".config-*")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	defer os.Remove(name)
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(name, info.Mode().Perm()); err != nil {
+		return err
+	}
+	return os.Rename(name, path)
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"regexp"
 	"runtime"
 	"strings"
@@ -117,16 +118,21 @@ type Model struct {
 	hotspots     []hotspot
 	hoverID      string
 	panel        string
+	modals       []Modal
 	pulse        int
 
-	runActive  bool
-	runStart   time.Time
-	runCommand string
-	runTools   int
-	runIn      int
-	runOut     int
-	runs       []runStat
-	memMB      int64
+	runActive       bool
+	runStart        time.Time
+	runCommand      string
+	lastGoodModel   string
+	lastEventAt     time.Time
+	statusAt        time.Time
+	runTools        int
+	runIn           int
+	runOut          int
+	reasoningTokens int
+	runs            []runStat
+	memMB           int64
 }
 
 type agentEventMsg agent.Event
@@ -159,6 +165,7 @@ func New(a *app.App, approver *Approver) *Model {
 		focus:        "input",
 		state:        "idle",
 		selectedTool: -1,
+		statusIdx:    -1,
 	}
 	m.vp = viewport.New(80, 20)
 	m.vp.MouseWheelEnabled = true
@@ -190,6 +197,7 @@ func (m *Model) Init() tea.Cmd {
 		m.gitInfoCmd(),
 		m.memoryCountsCmd(),
 		m.updateCheckCmd(),
+		tea.ClearScreen,
 		tickCmd(),
 	)
 }
@@ -257,13 +265,21 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.ready = true
 		m.layout()
 		m.renderItems()
-		return m, nil
+		return m, tea.ClearScreen
 
 	case tickMsg:
 		m.pulse++
 		var ms runtime.MemStats
 		runtime.ReadMemStats(&ms)
 		m.memMB = int64(ms.Alloc >> 20)
+		if m.streaming {
+			// The transcript row is part of the viewport content, so it must
+			// be re-rendered for its elapsed time to advance.
+			m.renderItems()
+		}
+		if m.statusMsg != "" && time.Since(m.statusAt) > 3*time.Second {
+			m.statusMsg = ""
+		}
 		return m, tickCmd()
 
 	case gitInfoMsg:
@@ -443,6 +459,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if n := len(m.modals); n > 0 {
+		return m, m.modals[n-1].Update(m, msg)
+	}
 	if m.palette.open {
 		return m, m.handlePaletteKey(msg)
 	}
@@ -481,6 +500,12 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 
 	switch msg.String() {
+	case "alt+u":
+		if m.updateAvailable != nil {
+			m.dismissedUpdate = m.updateAvailable.Latest
+			m.layout()
+		}
+		return m, nil
 	case "alt+n":
 		m.createSession()
 		return m, nil
@@ -490,7 +515,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "ctrl+c":
 		if m.streaming && m.cancel != nil {
 			m.cancel()
-			m.state = "cancelling"
+			m.state = "interrupted"
 			return m, nil
 		}
 		return m, tea.Quit
@@ -510,6 +535,11 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.toggleTool()
 		return m, nil
 	case "esc":
+		if m.streaming && m.cancel != nil {
+			m.cancel()
+			m.state = "cancelling"
+			return m, nil
+		}
 		m.statusMsg = ""
 		return m, nil
 	case "shift+tab":
@@ -534,6 +564,9 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "i", "enter", "/":
 			m.focus = "input"
 			return m, m.input.Focus()
+		case "end", "G":
+			m.vp.GotoBottom()
+			return m, nil
 		}
 		var cmd tea.Cmd
 		m.vp, cmd = m.vp.Update(msg)
@@ -554,8 +587,18 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 		}
 	}
+	// Grow before an explicit newline is inserted, otherwise the textarea's
+	// internal viewport scrolls to the bottom and never comes back.
+	if k := msg.String(); k == "ctrl+j" || k == "shift+enter" || k == "alt+enter" {
+		lines := strings.Count(m.input.Value(), "\n") + 2
+		if lines > m.input.MaxHeight {
+			lines = m.input.MaxHeight
+		}
+		m.input.SetHeight(lines)
+	}
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(msg)
+	m.syncInputHeight()
 	m.refreshSuggestions()
 	m.layout()
 	return m, cmd
@@ -614,8 +657,13 @@ func (m *Model) cycleMode() {
 		}
 	}
 	m.app.SetMode(next)
-	m.activityAdd("mode: " + modeLabel(next))
-	m.notice("mode: " + modeLabel(next))
+	m.toast("mode: " + modeLabel(next))
+}
+
+// toast shows a short-lived status message instead of a transcript entry.
+func (m *Model) toast(text string) {
+	m.statusMsg = text
+	m.statusAt = time.Now()
 }
 
 func (m *Model) cycleTool() {
@@ -759,6 +807,14 @@ func (m *Model) submit() tea.Cmd {
 		}
 		return nil
 	}
+	if looksLikeAPIKey(raw) {
+		// Never send or store a credential typed into chat.
+		m.input.SetValue("")
+		m.input.CursorEnd()
+		m.syncInputHeight()
+		m.toast("That looks like an API key. Not sent. Open /model to add it safely.")
+		return nil
+	}
 	m.history = append(m.history, raw)
 	m.histIdx = len(m.history)
 	m.browsing = false
@@ -773,6 +829,7 @@ func (m *Model) submit() tea.Cmd {
 	m.runStart = time.Now()
 	m.runCommand = raw
 	m.runTools, m.runIn, m.runOut = 0, 0, 0
+	m.reasoningTokens = 0
 	return m.startRun(func(ctx context.Context, em func(agent.Event)) error {
 		return m.app.Send(ctx, raw, em)
 	})
@@ -786,6 +843,10 @@ func (m *Model) startRun(run func(context.Context, func(agent.Event)) error) tea
 	m.runFinishing = false
 	m.lastError = false
 	m.state = "reasoning"
+	m.activity = nil
+	m.lastEventAt = time.Now()
+	m.items = append(m.items, chatItem{kind: "status", at: time.Now()})
+	m.statusIdx = len(m.items) - 1
 	m.renderItems()
 	m.vp.GotoBottom()
 
@@ -801,8 +862,12 @@ func (m *Model) startRun(run func(context.Context, func(agent.Event)) error) tea
 }
 
 func (m *Model) handleAgentEvent(ev agent.Event) tea.Cmd {
+	m.lastEventAt = time.Now()
 	switch ev.Kind {
 	case agent.EventText:
+		if m.statusIdx >= 0 && m.statusIdx < len(m.items) && m.items[m.statusIdx].kind == "status" {
+			m.items[m.statusIdx].text = "Streaming response…"
+		}
 		if m.assistantIdx < 0 || m.assistantIdx >= len(m.items) || m.items[m.assistantIdx].kind != "assistant" {
 			m.items = append(m.items, chatItem{kind: "assistant", at: time.Now()})
 			m.assistantIdx = len(m.items) - 1
@@ -846,6 +911,10 @@ func (m *Model) handleAgentEvent(ev agent.Event) tea.Cmd {
 			}
 			m.renderItems()
 		}
+	case agent.EventReasoning:
+		m.reasoningTokens += len(ev.Text)/4 + 1
+		m.renderItems()
+
 	case agent.EventUsage:
 		if ev.Usage != nil {
 			m.usageIn += ev.Usage.InputTokens
@@ -859,6 +928,7 @@ func (m *Model) handleAgentEvent(ev agent.Event) tea.Cmd {
 		if m.state != string(ev.State) {
 			m.state = string(ev.State)
 			m.activityAdd("· " + m.state)
+			m.updateStatusItem()
 		}
 	case agent.EventNotice:
 		m.notice(ev.Text)
@@ -867,6 +937,21 @@ func (m *Model) handleAgentEvent(ev agent.Event) tea.Cmd {
 		m.activityAdd("! error")
 		if ev.Err != nil {
 			m.errored(ev.Err.Error())
+			if isModelNotFound(ev.Err.Error()) && m.lastGoodModel != "" && m.lastGoodModel != m.app.Cfg.Model {
+				revert := m.lastGoodModel
+				bad := m.app.Cfg.Model
+				m.confirm = &confirmState{
+					question: fmt.Sprintf("Model %q failed. Switch back to %q?", bad, revert),
+					action: func() tea.Cmd {
+						if err := m.app.SwitchModel(revert); err != nil {
+							m.errored(err.Error())
+							return nil
+						}
+						m.notice("switched back to " + revert)
+						return nil
+					},
+				}
+			}
 		}
 	case agent.EventDone:
 		m.streaming = false
@@ -874,11 +959,12 @@ func (m *Model) handleAgentEvent(ev agent.Event) tea.Cmd {
 		m.currentTool = ""
 		m.cancel = nil
 		m.state = string(ev.State)
-		m.activityAdd("done: " + m.state)
+		m.activityAdd("run " + m.state)
 		if m.runActive {
 			m.finishRun(m.state)
 			m.runActive = false
 		}
+		m.finalizeStatus()
 		m.renderItems()
 	}
 	return waitForEvent(m.events)
@@ -972,6 +1058,32 @@ func (m *Model) pickerView() string {
 	return m.styles.Palette.Width(90).Render(strings.TrimRight(b.String(), "\n"))
 }
 
+// updateStatusItem refreshes the live working row in the conversation.
+func (m *Model) updateStatusItem() {
+	if m.statusIdx < 0 || m.statusIdx >= len(m.items) || m.items[m.statusIdx].kind != "status" {
+		return
+	}
+	m.items[m.statusIdx].text = m.activityText()
+	m.renderItems()
+}
+
+// finalizeStatus turns the live row into a completion row.
+func (m *Model) finalizeStatus() {
+	if m.statusIdx < 0 || m.statusIdx >= len(m.items) || m.items[m.statusIdx].kind != "status" {
+		return
+	}
+	text := "✓ completed"
+	if m.lastError {
+		text = "✗ failed"
+	}
+	if len(m.runs) > 0 {
+		text += " in " + m.runs[0].Duration.Round(time.Second).String()
+	}
+	m.items[m.statusIdx].kind = "status-done"
+	m.items[m.statusIdx].text = text
+	m.statusIdx = -1
+}
+
 // runStat is one completed agent run.
 type runStat struct {
 	Command  string
@@ -1000,8 +1112,13 @@ func (m *Model) finishRun(result string) {
 	if len(m.runs) > 50 {
 		m.runs = m.runs[:50]
 	}
-	m.notice(fmt.Sprintf("run summary · %s · %s · %d tool(s) · in %d / out %d tokens · %s",
-		dur.Round(100*time.Millisecond), m.app.Cfg.Model, m.runTools, m.runIn, m.runOut, result))
+	line1 := fmt.Sprintf("run summary · %s", dur.Round(100*time.Millisecond))
+	if m.width >= 110 {
+		line1 += " · " + m.app.Cfg.Model
+	}
+	line1 += fmt.Sprintf(" · %d tool(s)", m.runTools)
+	line2 := fmt.Sprintf("in %d / out %d tokens · %s", m.runIn, m.runOut, result)
+	m.notice(line1 + "\n" + line2)
 }
 
 func outcomeState(o tools.Outcome) string {
@@ -1013,6 +1130,50 @@ func outcomeState(o tools.Outcome) string {
 		return "denied"
 	}
 	return "failed"
+}
+
+// paintFrame fills every cell with the theme background so stale terminal
+// content cannot show through. It is skipped off-terminal (tests, pipes) and
+// when NO_COLOR is set, keeping golden output deterministic.
+func (m *Model) paintFrame(view string) string {
+	if m.theme.BG == "" || os.Getenv("NO_COLOR") != "" {
+		return view
+	}
+	if info, err := os.Stdout.Stat(); err != nil || info.Mode()&os.ModeCharDevice == 0 {
+		return view
+	}
+	open := ansiBackground(m.theme.BG)
+	if open == "" {
+		return view
+	}
+	const reset = "\x1b[0m"
+	lines := strings.Split(view, "\n")
+	for i, line := range lines {
+		line = strings.ReplaceAll(line, reset, reset+open)
+		if w := lipgloss.Width(line); w < m.width {
+			line += open + strings.Repeat(" ", m.width-w)
+		}
+		lines[i] = open + line + reset
+	}
+	for len(lines) < m.height {
+		lines = append(lines, open+strings.Repeat(" ", m.width)+reset)
+	}
+	if len(lines) > m.height {
+		lines = lines[:m.height]
+	}
+	return strings.Join(lines, "\n")
+}
+
+// RenderFrame renders exactly one frame at a fixed size. It is used by the
+// --dump-frame debug flag and by tests.
+func RenderFrame(m *Model, width, height int) string {
+	m.width, m.height, m.ready = width, height, true
+	m.layout()
+	out, _ := m.Update(tea.WindowSizeMsg{Width: width, Height: height})
+	if mm, ok := out.(*Model); ok {
+		return mm.View()
+	}
+	return m.View()
 }
 
 // View implements tea.Model.
@@ -1069,7 +1230,11 @@ func (m *Model) View() string {
 		parts = append(parts, m.suggestionView())
 	}
 	parts = append(parts, composer, status)
-	return lipgloss.JoinVertical(lipgloss.Left, parts...)
+	frame := lipgloss.JoinVertical(lipgloss.Left, parts...)
+	if n := len(m.modals); n > 0 {
+		frame = overlayCentered(frame, m.modals[n-1].View(m, m.width, m.height), m.width, m.height)
+	}
+	return m.paintFrame(frame)
 }
 
 func (m *Model) layout() {
@@ -1093,12 +1258,38 @@ func (m *Model) layout() {
 	m.vp.Height = h
 }
 
+// syncInputHeight grows the textarea with its content, bounded by MaxHeight.
+func (m *Model) syncInputHeight() {
+	lines := strings.Count(m.input.Value(), "\n") + 1
+	if lines > m.input.MaxHeight {
+		lines = m.input.MaxHeight
+	}
+	if lines < 1 {
+		lines = 1
+	}
+	m.input.SetHeight(lines)
+}
+
 func (m *Model) composerHeight() int {
 	lines := strings.Count(m.input.Value(), "\n") + 1
 	if lines > 6 {
 		lines = 6
 	}
 	return lines + 4 // border + hint footer + model line
+}
+
+// updateNotice renders the dismissable update strip when a newer release is
+// known. It is hidden once dismissed for that version.
+func (m *Model) updateNotice() (string, int) {
+	if m.updateAvailable == nil || m.updateAvailable.Latest == m.dismissedUpdate {
+		return "", 0
+	}
+	info := m.updateAvailable
+	text := fmt.Sprintf("✨ Update available: %s → %s   ·   run: nimcode update   ·   alt+u dismiss", info.Current, info.Latest)
+	if info.URL != "" {
+		text += "   ·   " + info.URL
+	}
+	return m.styles.Warn.Width(m.width).Render(truncate(text, m.width-2)), 1
 }
 
 // updateNotice renders the dismissable update strip when a newer release is
@@ -1145,7 +1336,7 @@ func (m *Model) suggestionView() string {
 }
 
 func (m *Model) sidebarWidth() int {
-	if !m.sidebarOn || m.width < 84 {
+	if !m.sidebarOn {
 		return 0
 	}
 	return clamp(m.width*20/100, 24, 38)
@@ -1170,33 +1361,64 @@ func (m *Model) toggleSidebar() {
 // headerView renders the brand line.
 func (m *Model) headerView() string {
 	t := m.theme
-	tab := lipgloss.NewStyle().Foreground(lipgloss.Color(t.Accent2)).
-		Background(lipgloss.Color("#1A1030")).Bold(true).Padding(0, 1).Render("◆ NimCode")
-	wsText := shortPath(m.app.WS.Root)
-	if m.app.Session != nil && m.app.Session.Alias != "" {
-		wsText += "  ·  " + m.app.Session.Alias
+	tabStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(t.Accent2)).Bold(true).Padding(0, 1)
+	if t.Surface != "" {
+		tabStyle = tabStyle.Background(color(t.Surface))
 	}
-	ws := m.styles.Muted.Render("  " + wsText)
+	tab := tabStyle.Render("◆ NimCode")
+	newAction := "  " + lipgloss.NewStyle().Foreground(lipgloss.Color(t.Accent)).Render("+ New")
+	newX := lipgloss.Width(tab) + 2
+	m.addHotspot("header-new", newX, 0, newX+len("+ New"), 1, func() tea.Cmd { m.createSession(); return nil })
+
+	ws := ""
+	if m.app.WS != nil {
+		ws = "  " + shortPath(m.app.WS.Root)
+	}
+	if m.app.Session != nil {
+		ws += "  ·  " + m.app.Session.Alias
+	}
 	conn := "ready"
-	dot := m.styles.ToolOK.Render("●")
+	dot := "●"
 	if m.streaming {
 		conn = m.state
-		dot = m.styles.Accent.Render(m.spinner.View())
+		dot = "◉"
 	} else if m.lastError {
 		conn = "error"
-		dot = m.styles.ToolFail.Render("●")
+		dot = "✗"
 	} else if m.approval != nil {
 		conn = "approval"
-		dot = m.styles.Warn.Render("●")
+		dot = "⏸"
 	}
-	modelInfo := m.styles.Meta.Render(m.app.Cfg.Model+" · "+m.app.Cfg.Provider+" ") + dot + " " + m.styles.Meta.Render(conn)
 	ctrl := m.styles.Muted.Render("─  ") + m.styles.Accent.Render("□") + m.styles.Muted.Render("  ") + m.styles.ToolFail.Render("×")
-	newLabel := "+ New"
-	newX := lipgloss.Width(tab) + 2
-	m.addHotspot("header-new", newX, 0, newX+len(newLabel), 1, func() tea.Cmd { m.createSession(); return nil })
-	newAction := "  " + m.styles.Accent.Render(newLabel)
+	model := m.app.Cfg.Model + " · " + m.app.Cfg.Provider
+	status := dot + " " + conn
+
+	widthOf := func(x string) int { return lipgloss.Width(x) }
+	fixed := func() int { return widthOf(tab) + widthOf(newAction) + widthOf(ws) + widthOf(ctrl) + 2 }
+	// Degrade: workspace/session, then the New action, then the model name.
+	if m.width-fixed() < widthOf(status)+8 {
+		ws = ""
+	}
+	if m.width-fixed() < widthOf(status)+8 {
+		newAction = ""
+	}
+	avail := m.width - fixed() - widthOf(status) - 1
+	if avail < 0 {
+		avail = 0
+	}
+	if widthOf(model) > avail {
+		model = truncate(model, avail)
+	}
+	middle := ""
+	if model != "" {
+		middle = m.styles.Meta.Render(model + " ")
+	}
+	middle += m.styles.ToolOK.Render(dot) + " " + m.styles.Meta.Render(conn)
+	if m.lastError {
+		middle = m.styles.ToolFail.Render(dot) + " " + m.styles.Meta.Render(conn)
+	}
 	left := tab + newAction + ws
-	gap := m.width - lipgloss.Width(left) - lipgloss.Width(modelInfo) - lipgloss.Width(ctrl) - 2
+	gap := m.width - widthOf(left) - widthOf(middle) - widthOf(ctrl) - 1
 	if gap < 1 {
 		gap = 1
 	}
@@ -1204,7 +1426,11 @@ func (m *Model) headerView() string {
 	quitX := m.width - 1
 	m.addHotspot("header-sidebar", boxX, 0, boxX+1, 1, func() tea.Cmd { m.toggleSidebar(); return nil })
 	m.addHotspot("header-quit", quitX, 0, quitX+1, 1, func() tea.Cmd { return tea.Quit })
-	return m.styles.Header.Width(m.width).Render(left + strings.Repeat(" ", gap) + modelInfo + "  " + ctrl)
+	line := left + strings.Repeat(" ", gap) + middle + " " + ctrl
+	if lipgloss.Width(line) > m.width {
+		line = truncate(stripANSI(line), m.width)
+	}
+	return m.styles.Header.Width(m.width).Render(line)
 }
 
 func (m *Model) handlePanelKey(msg tea.KeyMsg) tea.Cmd {
@@ -1237,9 +1463,19 @@ func (m *Model) composerView() string {
 	default:
 		hint = "enter send · ctrl+j newline · tab complete/focus · / commands"
 	}
-	meta := ""
+	right := m.app.Cfg.Provider + " · " + m.app.Cfg.Model
 	if v := m.input.Value(); v != "" {
-		meta = fmt.Sprintf("  ·  %d chars · %d line(s)", len([]rune(v)), strings.Count(v, "\n")+1)
+		right += fmt.Sprintf(" · %d chars · %d lines", len([]rune(v)), strings.Count(v, "\n")+1)
+	}
+	// Bordered composer interior minus its two-column text inset.
+	avail := m.width - 12
+	if avail < 20 {
+		avail = 20
+	}
+	right = truncate(right, avail/2)
+	room := avail - lipgloss.Width(right) - 2
+	if room < 8 {
+		room = 8
 	}
 	max := m.width - 12
 	if max < 20 {
@@ -1268,6 +1504,44 @@ func (m *Model) activityText() string {
 		elapsed = " · " + time.Since(m.runStart).Round(time.Second).String()
 	}
 	return icon + " " + label + elapsed + " · ctrl+c cancels"
+}
+
+// activityText describes what the agent is actually doing right now.
+func (m *Model) activityText() string {
+	elapsed := time.Duration(0)
+	if m.runActive {
+		elapsed = time.Since(m.runStart)
+	}
+	icon := m.spinner.View()
+	label := ""
+	switch {
+	case m.approval != nil:
+		icon, label = "⏸", "Awaiting approval"
+	case m.currentTool != "":
+		icon, label = "⚙", "Running tool: "+m.currentTool
+	case m.state != "" && m.state != "idle" && m.state != "reasoning" && m.state != "done":
+		label = m.state
+	case m.reasoningTokens > 0 && m.runOut == 0:
+		label = fmt.Sprintf("Thinking… ↓ %d reasoning tokens", m.reasoningTokens)
+	case !m.lastEventAt.IsZero() && time.Since(m.lastEventAt) > 15*time.Second:
+		label = fmt.Sprintf("Still waiting for the model… %s since the last event", time.Since(m.lastEventAt).Round(time.Second))
+	case m.runOut > 0:
+		label = fmt.Sprintf("Writing… ↓ %d tokens", m.runOut)
+	default:
+		verbs := []string{"Working", "Elucidating", "Coding", "Pondering", "Reasoning", "Cooking", "Analyzing", "Compiling thoughts"}
+		label = verbs[int(elapsed/(2*time.Second))%len(verbs)] + "…"
+	}
+	parts := []string{elapsed.Round(time.Second).String()}
+	switch {
+	case m.runOut > 0:
+		parts = append(parts, fmt.Sprintf("↓ %d tokens", m.runOut))
+	case m.reasoningTokens > 0:
+		parts = append(parts, fmt.Sprintf("%d reasoning tokens", m.reasoningTokens))
+	default:
+		parts = append(parts, "no tokens yet")
+	}
+	parts = append(parts, "esc to interrupt")
+	return fmt.Sprintf("%s %s · %s", icon, label, strings.Join(parts, " · "))
 }
 
 func (m *Model) statusView() string {
@@ -1328,7 +1602,13 @@ func (m *Model) sidebarView(width, height int) string {
 		m.val(fmt.Sprintf("%d confirmed · %d proposed", m.memoryConfirmed, m.memoryProposed), width),
 		"",
 		m.styles.SideLabel.Render("TOKENS"),
-		m.val(fmt.Sprintf("in %d  out %d", m.usageIn, m.usageOut), width),
+		m.val(fmt.Sprintf("session in %d  out %d", m.usageIn, m.usageOut), width),
+		m.val(func() string {
+			if m.runActive {
+				return fmt.Sprintf("run in %d  out %d", m.runIn, m.runOut)
+			}
+			return "run: idle"
+		}(), width),
 		m.styles.SideLabel.Render("CONTEXT"),
 		m.val(contextUsage(snap.ContextTokens, snap.ContextBudget), width),
 		contextGauge(m, snap.ContextTokens, snap.ContextBudget),
@@ -1410,8 +1690,8 @@ func (m *Model) renderItems() {
 	for i := range m.items {
 		parts = append(parts, m.renderItem(i))
 	}
-	content := strings.Join(parts, "\n\n")
-	if content == "" {
+	content := "\n" + strings.Join(parts, "\n\n")
+	if strings.TrimSpace(content) == "" {
 		content = m.welcome()
 	}
 	m.vp.SetContent(content)
@@ -1442,18 +1722,31 @@ func (m *Model) renderItem(i int) string {
 	w := m.vp.Width
 	switch it.kind {
 	case "user":
-		return m.styles.UserLabel.Render("you") + "\n" + m.styles.User.Width(w).Render(it.text)
+		block := m.styles.User.Width(w-4).Padding(0, 1).
+			Background(surfaceColor(m.theme)).Render(it.text)
+		return m.withBar(m.theme.User, "You", block)
 	case "assistant":
 		if it.text == "" {
 			return ""
 		}
 		live := m.streaming && i == len(m.items)-1
+		var body string
 		if live {
-			return m.styles.Assistant.Width(w).Render(it.text) + m.styles.Accent.Render("▍")
+			body = m.styles.Assistant.Width(w-4).Render(it.text) + m.styles.Accent.Render("▍")
+		} else {
+			body = renderMarkdown(it.text, w-4, m.theme.Glamour)
 		}
-		return renderMarkdown(it.text, w-2, m.theme.Glamour)
+		return m.withBar(m.theme.AssistantBar(), "NimCode", body)
+	case "status":
+		return m.styles.Accent.Render(m.spinner.View()+" ") + m.styles.Muted.Width(w).Render(m.activityText())
+	case "status-done":
+		return m.styles.Muted.Width(w).Render(it.text)
 	case "notice":
 		return m.styles.Notice.Width(w).Render(it.text)
+	case "system":
+		return m.styles.Muted.Border(lipgloss.RoundedBorder()).
+			BorderForeground(lipgloss.Color(m.theme.Border)).Padding(0, 1).Width(w - 4).
+			Render(m.styles.Accent.Bold(true).Render("system") + "\n" + it.text)
 	case "error":
 		return m.renderError(it.text, w)
 	case "tool":
@@ -1602,6 +1895,9 @@ func (m *Model) renderTool(it chatItem, width int, selected bool) string {
 		icon = m.styles.ToolFail.Render("⊘")
 	}
 	head := icon + " " + m.styles.ToolName.Render(name)
+	if it.state == "running" {
+		head = m.styles.Accent.Render("⚙") + " " + m.styles.ToolName.Render("Running tool: "+name)
+	}
 	if len(meta) > 0 {
 		head += " " + m.styles.ToolMeta.Render("("+strings.Join(meta, ", ")+")")
 	}
@@ -1798,6 +2094,14 @@ func (m *Model) notice(text string) {
 		return
 	}
 	m.items = append(m.items, chatItem{kind: "notice", text: text, at: time.Now()})
+	m.renderItems()
+}
+
+func (m *Model) system(text string) {
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	m.items = append(m.items, chatItem{kind: "system", text: text, at: time.Now()})
 	m.renderItems()
 }
 

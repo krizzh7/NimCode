@@ -212,6 +212,33 @@ func (m *Model) commandHint() string {
 	return strings.Join(matches, "  ") + "   · tab completes"
 }
 
+// looksLikeAPIKey reports whether text resembles a credential. It is a
+// safety net, not a validator: known prefixes or a long mixed token qualify.
+func looksLikeAPIKey(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" || strings.ContainsAny(s, " \n\t") {
+		return false
+	}
+	for _, prefix := range []string{"nvapi-", "sk-", "sk-ant-", "sk-or-", "gsk_", "AIza", "xai-"} {
+		if strings.HasPrefix(s, prefix) && len(s) >= 20 {
+			return true
+		}
+	}
+	if len(s) >= 40 {
+		var letters, digits bool
+		for _, r := range s {
+			switch {
+			case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z':
+				letters = true
+			case r >= '0' && r <= '9':
+				digits = true
+			}
+		}
+		return letters && digits
+	}
+	return false
+}
+
 // tailArgs returns args without the first element, safely for empty input.
 func tailArgs(args []string) []string {
 	if len(args) < 2 {
@@ -237,26 +264,61 @@ func (m *Model) executeSlash(raw string) tea.Cmd {
 		m.appendHelp()
 
 	case "model":
-		if len(cmd.Args) == 0 {
-			list := []string{m.app.Cfg.Model}
-			for _, x := range m.app.Cfg.Models {
-				if x != m.app.Cfg.Model {
-					list = append(list, x)
-				}
+		args := cmd.Args
+		if len(args) > 0 && args[0] == "add" {
+			if len(args) < 2 {
+				m.toast("usage: /model add <name>")
+				return nil
 			}
-			m.notice("model: " + m.app.Cfg.Model + "\nAvailable:\n  " + strings.Join(list, "\n  ") + "\nSwitch with /model <name>")
+			if err := m.app.RegisterModel(args[1]); err != nil {
+				m.toast(err.Error())
+			} else {
+				m.toast("model registered: " + args[1])
+			}
+			return nil
+		}
+		// Reserved subcommands display only and can never be model names.
+		if len(args) == 0 || (len(args) == 1 && (args[0] == "list" || args[0] == "show" || args[0] == "current")) {
+			m.openModelPicker()
+			return nil
+		}
+		force := false
+		name := ""
+		if args[0] == "--force" {
+			force = true
+			if len(args) < 2 {
+				m.toast("usage: /model --force <name>")
+				return nil
+			}
+			name = args[1]
+		} else {
+			name = args[0]
+		}
+		maxArgs := 1
+		if force {
+			maxArgs = 2
+		}
+		if len(args) > maxArgs {
+			m.toast(fmt.Sprintf("Unknown option %q. Usage: /model [list|current|add <name>|--force <name>|<name>]", args[maxArgs]))
 			return nil
 		}
 		ctx, cancel := m.bg()
 		defer cancel()
-		pkg, err := m.app.SwitchModelWithContext(ctx, cmd.Args[0])
+		previous := m.app.Cfg.Model
+		pkg, warn, err := m.app.SwitchModelValidated(ctx, name, force)
 		if err != nil {
-			m.errored(err.Error())
-		} else {
-			m.notice("model switched to " + cmd.Args[0])
-			if len(pkg.Summarized) > 0 || len(pkg.Excluded) > 0 {
-				m.notice(pkg.Report())
-			}
+			m.toast(err.Error())
+			return nil
+		}
+		if previous != name {
+			m.lastGoodModel = previous
+		}
+		m.toast("model: " + name)
+		if warn != "" {
+			m.toast(warn)
+		}
+		if len(pkg.Summarized) > 0 || len(pkg.Excluded) > 0 {
+			m.toast(fmt.Sprintf("context trimmed: %d/%d tokens", pkg.UsedTokens, pkg.Budget))
 		}
 
 	case "provider":
@@ -288,7 +350,7 @@ func (m *Model) executeSlash(raw string) tea.Cmd {
 	case "agent", "plan", "ask", "review":
 		modes := map[string]agent.Mode{"agent": agent.ModeAgent, "plan": agent.ModePlan, "ask": agent.ModeAsk, "review": agent.ModeReview}
 		m.app.SetMode(modes[cmd.Name])
-		m.notice("mode: " + modeLabel(modes[cmd.Name]))
+		m.toast("mode: " + modeLabel(modes[cmd.Name]))
 		if cmd.Name == "review" {
 			return reviewCmd(m.app)
 		}
@@ -773,6 +835,9 @@ func (m *Model) executeSlash(raw string) tea.Cmd {
 		}
 		m.runIntegrate(cmd.Args)
 
+	case "models":
+		m.openModelPicker()
+
 	case "providers":
 		m.panel = "providers"
 
@@ -1097,6 +1162,7 @@ func (m *Model) runShell(command string) tea.Cmd {
 	}
 }
 
+// showModelInfo prints the current model and available choices.
 func (m *Model) runMemory(args []string) tea.Cmd {
 	if m.app.Memory == nil {
 		m.errored("project memory is unavailable")

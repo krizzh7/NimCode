@@ -32,9 +32,9 @@ func (m *Model) leftNavView(width, height, top int) string {
 	t := m.theme
 	accent := lipgloss.NewStyle().Foreground(lipgloss.Color(t.Accent))
 	active := lipgloss.NewStyle().Foreground(lipgloss.Color(t.Accent2)).
-		Background(lipgloss.Color("#1A1030")).Bold(true).Padding(0, 1)
+		Background(surfaceColor(t)).Bold(true).Padding(0, 1)
 	hover := lipgloss.NewStyle().Foreground(lipgloss.Color(t.Accent2)).
-		Background(lipgloss.Color("#241640")).Padding(0, 1)
+		Background(surfaceColor(t)).Padding(0, 1)
 	idle := lipgloss.NewStyle().Foreground(lipgloss.Color(t.FG)).Padding(0, 1)
 
 	mark := []string{
@@ -97,21 +97,31 @@ func (m *Model) leftNavView(width, height, top int) string {
 			}
 		})
 	}
-	waveFrames := []string{"▁▃▅▇▅▃▁ ▂▄▆█▆▄▂", "▂▄▆█▆▄▂ ▁▃▅▇▅▃▁", "▃▅▇█▇▅▃ ▂▄▆█▆▄", "▂▄▆█▆▄▂ ▃▅▇█▇▅"}
-	lines = append(lines, "", "",
-		"  "+accent.Render(waveFrames[m.pulse%len(waveFrames)]),
-		"",
-		"  "+m.styles.Muted.Render("\"Build faster."),
-		"  "+m.styles.Muted.Render("Think deeper.\""),
-		"  "+m.styles.Muted.Render("— NimCode"),
-	)
+	if height >= 40 {
+		waveFrames := []string{"▁▃▅▇▅▃▁ ▂▄▆█▆▄▂", "▂▄▆█▆▄▂ ▁▃▅▇▅▃▁", "▃▅▇█▇▅▃ ▂▄▆█▆▄", "▂▄▆█▆▄▂ ▃▅▇█▇▅"}
+		lines = append(lines, "", "",
+			"  "+accent.Render(waveFrames[m.pulse%len(waveFrames)]),
+			"",
+			"  "+m.styles.Muted.Render("\"Build faster."),
+			"  "+m.styles.Muted.Render("Think deeper.\""),
+			"  "+m.styles.Muted.Render("— NimCode"),
+		)
+	}
 	for len(lines) < height {
 		lines = append(lines, "")
 	}
 	if len(lines) > height {
 		lines = lines[:height]
 	}
-	return lipgloss.NewStyle().Width(width).Height(height).Render(strings.Join(lines, "\n"))
+	return lipgloss.NewStyle().Width(width).Height(height).
+		Background(surfaceColor(m.theme)).Render(strings.Join(lines, "\n"))
+}
+
+func surfaceColor(t Theme) lipgloss.Color {
+	if t.Surface != "" {
+		return color(t.Surface)
+	}
+	return color(t.BG)
 }
 
 // welcomeArt is an atmospheric moon-and-samurai scene drawn with block glyphs.
@@ -156,6 +166,11 @@ func (m *Model) dashboardView(width, height, top, leftW int) string {
 	add("  " + m.styles.Brand.Render("Nim") + accent.Render("Code"))
 	add("  " + m.styles.Assistant.Render("The Modern, Powerful CLI for Nim Developers."))
 	add("  " + m.styles.Muted.Render("Run commands. Manage your projects. Supercharge your workflow."))
+	add("  " + m.styles.Muted.Render("Code. Command. Create."))
+	if height >= 24 {
+		add("  " + m.styles.Muted.Render("model: "+m.app.Cfg.Model+"   ·   workspace: "+shortPath(m.app.WS.Root)))
+		add("  " + m.styles.Muted.Render("tips: /help · ctrl+p commands · ctrl+o tools · @ files"))
+	}
 	add("")
 
 	// Vertically center the composition when there is room. Padding is added
@@ -174,7 +189,7 @@ func (m *Model) dashboardView(width, height, top, leftW int) string {
 		{"/run", "Run anything"},
 	}
 	cardStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(t.FG)).
-		Background(lipgloss.Color("#14101F")).Padding(0, 1)
+		Background(surfaceColor(t)).Padding(0, 1)
 	cardW := width - 6
 	if cardW < 20 {
 		cardW = 20
@@ -183,7 +198,7 @@ func (m *Model) dashboardView(width, height, top, leftW int) string {
 	for i := range cards {
 		cs := cardStyle
 		if m.hoverID == "card-"+cards[i].cmd {
-			cs = cs.Background(lipgloss.Color("#241640"))
+			cs = cs.Background(surfaceColor(t))
 		}
 		line := accent.Render(cards[i].cmd) + "  " + m.styles.Muted.Render(cards[i].label)
 		add("  " + cs.Width(cardW).Render(line))
