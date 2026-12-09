@@ -24,7 +24,12 @@ func goldenView(t *testing.T, name string, width, height int) {
 	m, _ := testModel(t)
 	m.pulse = 0
 	m.memMB = 0
-	m.sessionStart = time.Now()
+	// Deterministic workspace label and a duration that stays stable for the
+	// duration of a test run (0s would flip to 1s under load).
+	if m.app.WS != nil {
+		m.app.WS.Root = "/tmp/nimcode-golden"
+	}
+	m.sessionStart = time.Now().Add(-90 * time.Second)
 	if width != 120 || height != 40 {
 		m, _ = step(t, m, tea.WindowSizeMsg{Width: width, Height: height})
 	}

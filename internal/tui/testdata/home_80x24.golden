@@ -1,5 +1,5 @@
-  ◆ NimCode   + New  <ws>  ·  session-1 fake-model 
- · fake ● ready  ─  □  ×                                                        
+  ◆ NimCode   + New  <ws>  ·  session-1 fake-model · fake ● ready 
+ ─  □  ×                                                                        
      ✦      ███╗   ██╗                                                          
             ████╗  ██║                                                          
             ██╔██╗ ██║                                                          
@@ -27,5 +27,4 @@
 │  enter send · ctrl+j newline · tab complete/focus · / commands         │      
 │  fake · fake-model   ·   ↵ send                                        │      
 ╰────────────────────────────────────────────────────────────────────────╯      
- ● Ready │ fake │ fake-model │ ctrl+p commands                                  
- <ws>                                              
+ ● Ready │ fake │ fake-model │ ctrl+p commands               <ws> 
