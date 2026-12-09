@@ -240,19 +240,19 @@ func (m *Model) executeSlash(raw string) tea.Cmd {
 		args := cmd.Args
 		if len(args) > 0 && args[0] == "add" {
 			if len(args) < 2 {
-				m.errored("usage: /model add <name>")
+				m.toast("usage: /model add <name>")
 				return nil
 			}
 			if err := m.app.RegisterModel(args[1]); err != nil {
-				m.errored(err.Error())
+				m.toast(err.Error())
 			} else {
-				m.notice("model registered: " + args[1] + " (add it to config to persist)")
+				m.toast("model registered: " + args[1])
 			}
 			return nil
 		}
 		// Reserved subcommands display only and can never be model names.
 		if len(args) == 0 || (len(args) == 1 && (args[0] == "list" || args[0] == "show" || args[0] == "current")) {
-			m.showModelInfo()
+			m.openModelPicker()
 			return nil
 		}
 		force := false
@@ -260,7 +260,7 @@ func (m *Model) executeSlash(raw string) tea.Cmd {
 		if args[0] == "--force" {
 			force = true
 			if len(args) < 2 {
-				m.errored("usage: /model --force <name>")
+				m.toast("usage: /model --force <name>")
 				return nil
 			}
 			name = args[1]
@@ -272,7 +272,7 @@ func (m *Model) executeSlash(raw string) tea.Cmd {
 			maxArgs = 2
 		}
 		if len(args) > maxArgs {
-			m.errored(fmt.Sprintf("Unknown option %q. Usage: /model [list|current|add <name>|--force <name>|<name>]", args[maxArgs]))
+			m.toast(fmt.Sprintf("Unknown option %q. Usage: /model [list|current|add <name>|--force <name>|<name>]", args[maxArgs]))
 			return nil
 		}
 		ctx, cancel := m.bg()
@@ -280,18 +280,18 @@ func (m *Model) executeSlash(raw string) tea.Cmd {
 		previous := m.app.Cfg.Model
 		pkg, warn, err := m.app.SwitchModelValidated(ctx, name, force)
 		if err != nil {
-			m.errored(err.Error())
+			m.toast(err.Error())
 			return nil
 		}
 		if previous != name {
 			m.lastGoodModel = previous
 		}
-		m.notice("model switched to " + name)
+		m.toast("model: " + name)
 		if warn != "" {
-			m.notice(warn)
+			m.toast(warn)
 		}
 		if len(pkg.Summarized) > 0 || len(pkg.Excluded) > 0 {
-			m.notice(pkg.Report())
+			m.toast(fmt.Sprintf("context trimmed: %d/%d tokens", pkg.UsedTokens, pkg.Budget))
 		}
 
 	case "provider":
@@ -808,6 +808,9 @@ func (m *Model) executeSlash(raw string) tea.Cmd {
 		}
 		m.runIntegrate(cmd.Args)
 
+	case "models":
+		m.openModelPicker()
+
 	case "providers":
 		m.panel = "providers"
 
@@ -1133,26 +1136,6 @@ func (m *Model) runShell(command string) tea.Cmd {
 }
 
 // showModelInfo prints the current model and available choices.
-func (m *Model) showModelInfo() {
-	cur := m.app.Cfg.Model
-	var b strings.Builder
-	fmt.Fprintf(&b, "current: %s\nprovider: %s\navailable:\n", cur, m.app.Cfg.Provider)
-	for _, x := range m.app.AvailableModels() {
-		mark := " "
-		if x == cur {
-			mark = "*"
-		}
-		fmt.Fprintf(&b, "  %s %s\n", mark, x)
-	}
-	if window := m.app.ModelContextWindow(cur); window > 0 {
-		fmt.Fprintf(&b, "\ncontext window: %d", window)
-	} else {
-		b.WriteString("\ncontext window: unknown (set model_context_window or model_context_windows)")
-	}
-	b.WriteString("\n/model <name> switches · /model --force <name> accepts an unlisted model")
-	m.system(strings.TrimRight(b.String(), "\n"))
-}
-
 func (m *Model) runMemory(args []string) tea.Cmd {
 	if m.app.Memory == nil {
 		m.errored("project memory is unavailable")

@@ -119,6 +119,7 @@ type Model struct {
 	hotspots     []hotspot
 	hoverID      string
 	panel        string
+	modals       []Modal
 	pulse        int
 
 	runActive       bool
@@ -470,6 +471,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if n := len(m.modals); n > 0 {
+		return m, m.modals[n-1].Update(m, msg)
+	}
 	if m.palette.open {
 		return m, m.handlePaletteKey(msg)
 	}
@@ -1231,7 +1235,11 @@ func (m *Model) View() string {
 		parts = append(parts, m.suggestionView())
 	}
 	parts = append(parts, composer, status)
-	return m.paintFrame(lipgloss.JoinVertical(lipgloss.Left, parts...))
+	frame := lipgloss.JoinVertical(lipgloss.Left, parts...)
+	if n := len(m.modals); n > 0 {
+		frame = overlayCentered(frame, m.modals[n-1].View(m, m.width, m.height), m.width, m.height)
+	}
+	return m.paintFrame(frame)
 }
 
 func (m *Model) layout() {
@@ -1439,7 +1447,7 @@ func (m *Model) handlePanelKey(msg tea.KeyMsg) tea.Cmd {
 
 func (m *Model) composerView() string {
 	style := m.styles.Composer.Width(m.width-8).Padding(0, 2)
-	if m.focus == "conv" {
+	if m.focus == "conv" || len(m.modals) > 0 {
 		style = style.BorderForeground(lipgloss.Color(m.theme.Border))
 	}
 	var hint string

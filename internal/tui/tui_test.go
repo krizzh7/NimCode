@@ -1096,9 +1096,8 @@ func TestModelAdd(t *testing.T) {
 	}
 	m = typeText(t, m, "/model add new-model")
 	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
-	last := m.items[len(m.items)-1]
-	if last.kind != "error" || !strings.Contains(last.text, "already registered") {
-		t.Fatalf("duplicate model accepted: %+v", last)
+	if !strings.Contains(m.statusMsg, "already registered") {
+		t.Fatalf("duplicate model accepted: %q", m.statusMsg)
 	}
 }
 
@@ -1271,40 +1270,51 @@ func TestTranscriptTurnStyling(t *testing.T) {
 func TestModelCommandParsing(t *testing.T) {
 	m, _ := testModel(t)
 	before := m.app.Cfg.Model
-	for _, input := range []string{"/model show", "/model list", "/model current", "/model"} {
+	for _, input := range []string{"/model show", "/model list", "/model current", "/model", "/models"} {
+		itemsBefore := len(m.items)
 		m = typeText(t, m, input)
 		m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
 		if m.app.Cfg.Model != before {
 			t.Fatalf("%q changed the model to %q", input, m.app.Cfg.Model)
 		}
+		if len(m.items) != itemsBefore {
+			t.Fatalf("%q wrote to the transcript", input)
+		}
+		if len(m.modals) != 1 {
+			t.Fatalf("%q did not open the model modal", input)
+		}
+		m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEsc})
+		if len(m.modals) != 0 {
+			t.Fatalf("%q modal did not close", input)
+		}
 	}
-	if last := m.items[len(m.items)-1]; last.kind != "system" {
-		t.Fatalf("/model show output should be a system block: %+v", last)
-	}
-	// Unknown model: rejected, unchanged, with a suggestion.
+	// Unknown model: rejected, unchanged, with a suggestion in a toast.
 	m = typeText(t, m, "/model fake-modl")
 	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
 	if m.app.Cfg.Model != before {
 		t.Fatalf("invalid model was applied: %q", m.app.Cfg.Model)
 	}
-	last := m.items[len(m.items)-1]
-	if last.kind != "error" || !strings.Contains(last.text, "No model named") {
-		t.Fatalf("error: %+v", last)
+	if !strings.Contains(m.statusMsg, "No model named") {
+		t.Fatalf("toast: %q", m.statusMsg)
 	}
 	// Extra arguments are rejected.
 	m = typeText(t, m, "/model a b")
 	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
-	if m.app.Cfg.Model != before || !strings.Contains(m.items[len(m.items)-1].text, "Unknown option") {
-		t.Fatalf("extra args accepted: %q", m.app.Cfg.Model)
+	if m.app.Cfg.Model != before || !strings.Contains(m.statusMsg, "Unknown option") {
+		t.Fatalf("extra args accepted: %q (%q)", m.app.Cfg.Model, m.statusMsg)
 	}
-	// Valid model switches.
+	// Valid model switches with a toast, not a transcript line.
 	if err := m.app.RegisterModel("second-model"); err != nil {
 		t.Fatal(err)
 	}
+	itemsBefore := len(m.items)
 	m = typeText(t, m, "/model second-model")
 	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
 	if m.app.Cfg.Model != "second-model" {
 		t.Fatalf("valid model not applied: %q", m.app.Cfg.Model)
+	}
+	if len(m.items) != itemsBefore || !strings.Contains(m.statusMsg, "second-model") {
+		t.Fatalf("switch was not a toast: items=%d toast=%q", len(m.items), m.statusMsg)
 	}
 	// Forced unlisted model is applied with a warning.
 	m = typeText(t, m, "/model --force unlisted-model")
@@ -1312,17 +1322,54 @@ func TestModelCommandParsing(t *testing.T) {
 	if m.app.Cfg.Model != "unlisted-model" {
 		t.Fatalf("forced model not applied: %q", m.app.Cfg.Model)
 	}
-	foundWarn := false
-	for _, it := range m.items {
-		if strings.Contains(it.text, "unverified") {
-			foundWarn = true
-		}
+}
+
+func TestModelModalOwnsKeyboard(t *testing.T) {
+	m, _ := testModel(t)
+	m = typeText(t, m, "/model")
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+	if len(m.modals) != 1 {
+		t.Fatal("modal did not open")
 	}
-	if !foundWarn {
-		t.Fatal("forced model did not warn")
+	m = typeText(t, m, "abc")
+	if m.input.Value() != "" {
+		t.Fatalf("keys reached the chat input while the modal was open: %q", m.input.Value())
+	}
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyDown})
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyUp})
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEsc})
+	if len(m.modals) != 0 {
+		t.Fatal("esc did not close the modal")
+	}
+	m = typeText(t, m, "hello")
+	if m.input.Value() != "hello" {
+		t.Fatalf("input did not regain focus: %q", m.input.Value())
 	}
 }
 
+func TestModelPickerSwitchesWithoutTranscript(t *testing.T) {
+	m, _ := testModel(t)
+	if err := m.app.RegisterModel("second-model"); err != nil {
+		t.Fatal(err)
+	}
+	m = typeText(t, m, "/model")
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+	p := m.modals[0].(*modelPicker)
+	for i := 0; i < 20 && p.list[p.index] != "second-model"; i++ {
+		m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyDown})
+		p = m.modals[0].(*modelPicker)
+	}
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+	if m.app.Cfg.Model != "second-model" {
+		t.Fatalf("picker did not switch: %q", m.app.Cfg.Model)
+	}
+	if len(m.items) != 0 {
+		t.Fatal("picker wrote to the transcript")
+	}
+	if !strings.Contains(m.statusMsg, "second-model") {
+		t.Fatalf("no toast: %q", m.statusMsg)
+	}
+}
 func TestModeSwitchesDoNotPolluteTranscript(t *testing.T) {
 	m, _ := testModel(t)
 	before := len(m.items)

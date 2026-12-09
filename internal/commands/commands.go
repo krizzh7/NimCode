@@ -105,6 +105,7 @@ var Specs = []Spec{
 	{Name: "shared", Usage: "/shared [token-budget]", Help: "show shared cross-session project context"},
 	{Name: "integrate", Usage: "/integrate [create|join|message|status|tasks|history]", Help: "multi-session integration group"},
 	{Name: "worktrees", Usage: "/worktrees", Help: "session worktree dashboard"},
+	{Name: "models", Usage: "/models", Help: "open the model manager"},
 	{Name: "providers", Usage: "/providers", Help: "provider, model, and key health panel"},
 	{Name: "keys", Usage: "/keys", Help: "stored credential names (values never shown)"},
 	{Name: "sessions", Usage: "/sessions", Help: "list all sessions with aliases and status"},
