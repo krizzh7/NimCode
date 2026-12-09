@@ -489,20 +489,10 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 
 	switch msg.String() {
-	case "alt+u":
-		if m.updateAvailable != nil {
-			m.dismissedUpdate = m.updateAvailable.Latest
-			m.layout()
-		}
-		return m, nil
 	case "alt+n":
 		m.createSession()
 		return m, nil
 	case "alt+s":
-		if m.runInFlight() {
-			m.statusMsg = "wait for the current run to finish"
-			return m, nil
-		}
 		m.openSessionPicker()
 		return m, nil
 	case "ctrl+c":
@@ -918,28 +908,19 @@ func (m *Model) handleAgentEvent(ev agent.Event) tea.Cmd {
 	return waitForEvent(m.events)
 }
 
-// runInFlight reports whether the active run may still be persisting its
-// results. m.streaming clears on the final event, before App.Send persists.
-func (m *Model) runInFlight() bool { return m.streaming || m.runFinishing }
-
-// createSession makes a new session and switches to it. It reports success.
-func (m *Model) createSession() bool {
-	if m.runInFlight() {
-		m.statusMsg = "wait for the current run to finish"
-		return false
-	}
+// createSession makes a new session and switches to it.
+func (m *Model) createSession() {
 	ctx, cancel := m.bg()
 	defer cancel()
 	sess, err := m.app.NewSession(ctx)
 	if err != nil {
 		m.errored(err.Error())
-		return false
+		return
 	}
 	m.items = nil
 	m.assistantIdx = -1
 	m.renderItems()
 	m.notice("created " + sess.Alias + " (" + sess.ID + ")")
-	return true
 }
 
 // openSessionPicker loads sessions and shows the switcher.
@@ -965,10 +946,6 @@ func (m *Model) handlePickerKey(msg tea.KeyMsg) tea.Cmd {
 	switch msg.String() {
 	case "esc", "alt+s":
 		m.pickerOpen = false
-	case "alt+n":
-		if m.createSession() {
-			m.pickerOpen = false
-		}
 	case "up", "k":
 		if m.pickerIndex > 0 {
 			m.pickerIndex--
@@ -978,10 +955,6 @@ func (m *Model) handlePickerKey(msg tea.KeyMsg) tea.Cmd {
 			m.pickerIndex++
 		}
 	case "enter":
-		if m.runInFlight() {
-			m.statusMsg = "wait for the current run to finish"
-			return nil
-		}
 		if len(m.pickerList) == 0 {
 			m.pickerOpen = false
 			return nil
@@ -1007,26 +980,7 @@ func (m *Model) pickerView() string {
 	if len(m.pickerList) == 0 {
 		b.WriteString(m.styles.Muted.Render("no sessions") + "\n")
 	}
-	maxRows := m.vp.Height - 6
-	if maxRows < 3 {
-		maxRows = 3
-	}
-	start := 0
-	if len(m.pickerList) > maxRows {
-		start = m.pickerIndex - maxRows/2
-		if start < 0 {
-			start = 0
-		}
-		if start+maxRows > len(m.pickerList) {
-			start = len(m.pickerList) - maxRows
-		}
-	}
-	end := start + maxRows
-	if end > len(m.pickerList) {
-		end = len(m.pickerList)
-	}
-	for i := start; i < end; i++ {
-		sess := m.pickerList[i]
+	for i, sess := range m.pickerList {
 		mark := " "
 		if m.app.Session != nil && sess.ID == m.app.Session.ID {
 			mark = "*"
@@ -1037,9 +991,6 @@ func (m *Model) pickerView() string {
 		} else {
 			b.WriteString(line + "\n")
 		}
-	}
-	if len(m.pickerList) > maxRows {
-		fmt.Fprintf(&b, "%s\n", m.styles.Muted.Render(fmt.Sprintf("showing %d-%d of %d", start+1, end, len(m.pickerList))))
 	}
 	b.WriteString("\n" + m.styles.Muted.Render("↑/↓ select · enter switch · esc close · alt+n new"))
 	return m.styles.Palette.Width(90).Render(strings.TrimRight(b.String(), "\n"))

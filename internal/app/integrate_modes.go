@@ -119,19 +119,10 @@ func (a *App) integrateWorktree(ctx context.Context, src *sessions.Session) (str
 	if err != nil {
 		return "", err
 	}
-	untracked, err := untrackedFiles(ctx, wt.Path)
-	if err != nil {
-		return "", err
+	if strings.TrimSpace(diff) == "" {
+		return "", fmt.Errorf("source worktree %s has no tracked changes to integrate (untracked files must be added or committed first)", src.Alias)
 	}
-	if len(untracked) > 0 {
-		return "", fmt.Errorf("source worktree %s has %d untracked file(s) that would be silently omitted: %s\ncommit, remove, or stage them before integrating",
-			src.Alias, len(untracked), strings.Join(untracked, ", "))
-	}
-	changes, err := parseChanges(diff)
-	if err != nil {
-		return "", err
-	}
-	plan, err := a.Integration.CreatePlan(ctx, gid, "", changes)
+	plan, err := a.Integration.CreatePlan(ctx, gid, "", parseChanges(diff))
 	if err != nil {
 		return "", err
 	}
@@ -161,21 +152,6 @@ func (a *App) ApplyIntegrationPlan(ctx context.Context, planID string) (*integra
 	return a.Integration.ExecutePlan(ctx, planID, &gitApplier{repo: a.WS.Root})
 }
 
-func untrackedFiles(ctx context.Context, dir string) ([]string, error) {
-	cmd := exec.CommandContext(ctx, "git", "-C", dir, "ls-files", "--others", "--exclude-standard")
-	out, err := cmd.Output()
-	if err != nil {
-		return nil, fmt.Errorf("git ls-files: %w", err)
-	}
-	var files []string
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		if line != "" {
-			files = append(files, line)
-		}
-	}
-	return files, nil
-}
-
 func diffWorktree(ctx context.Context, dir string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", "-C", dir, "diff", "HEAD", "--binary")
 	out, err := cmd.Output()
@@ -185,59 +161,30 @@ func diffWorktree(ctx context.Context, dir string) (string, error) {
 	return string(out), nil
 }
 
-func parseChanges(diff string) ([]integration.PlanChange, error) {
+func parseChanges(diff string) []integration.PlanChange {
 	var out []integration.PlanChange
 	parts := strings.Split(diff, "\ndiff --git ")
 	for i, part := range parts {
 		if i > 0 {
 			part = "diff --git " + part
 		}
-		if strings.TrimSpace(part) == "" {
+		path := ""
+		for _, line := range strings.Split(part, "\n") {
+			if strings.HasPrefix(line, "+++ b/") {
+				path = strings.TrimPrefix(line, "+++ b/")
+				if idx := strings.IndexByte(path, '\t'); idx >= 0 {
+					path = path[:idx]
+				}
+				break
+			}
+		}
+		if path == "" {
 			continue
-		}
-		// Keep the newline terminating each patch so multi-file plans apply.
-		if !strings.HasSuffix(part, "\n") {
-			part += "\n"
-		}
-		path, ok := diffHeaderPath(part)
-		if !ok {
-			return nil, fmt.Errorf("unsupported diff entry (cannot determine a path; quoted or unusual paths are rejected rather than omitted): %q", firstLine(part))
 		}
 		sum := sha256.Sum256([]byte(part))
 		out = append(out, integration.PlanChange{Path: path, Source: "worktree", Diff: part, ContentHash: hex.EncodeToString(sum[:8])})
 	}
-	if len(out) == 0 {
-		return nil, fmt.Errorf("the worktree diff contained no applicable changes")
-	}
-	return out, nil
-}
-
-// diffHeaderPath takes the post-change path from "diff --git a/x b/y". This
-// also covers deletions, renames, binary, and mode-only changes, which may not
-// have a +++ line.
-func diffHeaderPath(part string) (string, bool) {
-	const prefix = "diff --git "
-	line := firstLine(part)
-	if !strings.HasPrefix(line, prefix) {
-		return "", false
-	}
-	rest := strings.TrimPrefix(line, prefix)
-	idx := strings.LastIndex(rest, " b/")
-	if idx < 0 {
-		return "", false
-	}
-	p := strings.TrimSpace(rest[idx+3:])
-	if p == "" || p == "/dev/null" || strings.Contains(p, `"`) {
-		return "", false
-	}
-	return p, true
-}
-
-func firstLine(s string) string {
-	if i := strings.IndexByte(s, '\n'); i >= 0 {
-		return s[:i]
-	}
-	return s
+	return out
 }
 
 // gitApplier applies plan diffs to a repository and can undo exactly what it
