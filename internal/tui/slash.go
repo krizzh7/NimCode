@@ -237,6 +237,18 @@ func (m *Model) executeSlash(raw string) tea.Cmd {
 		m.appendHelp()
 
 	case "model":
+		if len(cmd.Args) > 0 && cmd.Args[0] == "add" {
+			if len(cmd.Args) < 2 {
+				m.errored("usage: /model add <name>")
+				return nil
+			}
+			if err := m.app.RegisterModel(cmd.Args[1]); err != nil {
+				m.errored(err.Error())
+			} else {
+				m.notice("model registered: " + cmd.Args[1] + " (add it to config to persist)")
+			}
+			return nil
+		}
 		if len(cmd.Args) == 0 {
 			list := []string{m.app.Cfg.Model}
 			for _, x := range m.app.Cfg.Models {

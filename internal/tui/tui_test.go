@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -1043,5 +1044,59 @@ func TestSessionsNavOpensPicker(t *testing.T) {
 	m, _ = step(t, m, tea.MouseMsg{X: h.x0, Y: h.y0, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
 	if !m.pickerOpen {
 		t.Fatal("sessions navigation did not open the picker")
+	}
+}
+
+func TestWorkingMessageInChat(t *testing.T) {
+	m, _ := testModel(t)
+	m.events = make(chan agent.Event, 8)
+	m.streaming = true
+	m.runActive = true
+	m.runStart = time.Now()
+	m.items = []chatItem{{kind: "status", text: "Working…"}}
+	m.statusIdx = 0
+	call := tools.Call{ID: "1", Name: "read_file", Arguments: `{"path":"a.go"}`}
+	m, _ = step(t, m, agentEventMsg(agent.Event{Kind: agent.EventToolStart, Call: &call}))
+	if !strings.Contains(m.items[0].text, "read_file") {
+		t.Fatalf("tool phase not shown: %q", m.items[0].text)
+	}
+	m, _ = step(t, m, agentEventMsg(agent.Event{Kind: agent.EventDone, State: agent.StateDone}))
+	if m.items[0].kind != "status-done" || !strings.Contains(m.items[0].text, "completed") {
+		t.Fatalf("completion row: %+v", m.items[0])
+	}
+}
+
+func TestJumpToLatest(t *testing.T) {
+	m, _ := testModel(t)
+	for i := 0; i < 80; i++ {
+		m.items = append(m.items, chatItem{kind: "notice", text: fmt.Sprintf("line %d", i)})
+	}
+	m.renderItems()
+	m.vp.GotoTop()
+	m.focus = "conv"
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnd})
+	if !m.vp.AtBottom() {
+		t.Fatal("end did not jump to the latest message")
+	}
+}
+
+func TestModelAdd(t *testing.T) {
+	m, _ := testModel(t)
+	m = typeText(t, m, "/model add new-model")
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+	found := false
+	for _, x := range m.app.Cfg.Models {
+		if x == "new-model" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("model not registered: %v", m.app.Cfg.Models)
+	}
+	m = typeText(t, m, "/model add new-model")
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+	last := m.items[len(m.items)-1]
+	if last.kind != "error" || !strings.Contains(last.text, "already registered") {
+		t.Fatalf("duplicate model accepted: %+v", last)
 	}
 }

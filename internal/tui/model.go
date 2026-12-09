@@ -98,6 +98,7 @@ type Model struct {
 	scheduling      bool
 	runFinishing    bool
 	currentTool     string
+	statusIdx       int
 	updateAvailable *update.Info
 	dismissedUpdate string
 	comparing       bool
@@ -159,6 +160,7 @@ func New(a *app.App, approver *Approver) *Model {
 		focus:        "input",
 		state:        "idle",
 		selectedTool: -1,
+		statusIdx:    -1,
 	}
 	m.vp = viewport.New(80, 20)
 	m.vp.MouseWheelEnabled = true
@@ -555,6 +557,9 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "i", "enter", "/":
 			m.focus = "input"
 			return m, m.input.Focus()
+		case "end", "G":
+			m.vp.GotoBottom()
+			return m, nil
 		}
 		var cmd tea.Cmd
 		m.vp, cmd = m.vp.Update(msg)
@@ -807,6 +812,8 @@ func (m *Model) startRun(run func(context.Context, func(agent.Event)) error) tea
 	m.runFinishing = false
 	m.lastError = false
 	m.state = "reasoning"
+	m.items = append(m.items, chatItem{kind: "status", text: "Working…", at: time.Now()})
+	m.statusIdx = len(m.items) - 1
 	m.renderItems()
 	m.vp.GotoBottom()
 
@@ -824,6 +831,9 @@ func (m *Model) startRun(run func(context.Context, func(agent.Event)) error) tea
 func (m *Model) handleAgentEvent(ev agent.Event) tea.Cmd {
 	switch ev.Kind {
 	case agent.EventText:
+		if m.statusIdx >= 0 && m.statusIdx < len(m.items) && m.items[m.statusIdx].kind == "status" {
+			m.items[m.statusIdx].text = "Streaming response…"
+		}
 		if m.assistantIdx < 0 || m.assistantIdx >= len(m.items) || m.items[m.assistantIdx].kind != "assistant" {
 			m.items = append(m.items, chatItem{kind: "assistant", at: time.Now()})
 			m.assistantIdx = len(m.items) - 1
@@ -837,6 +847,7 @@ func (m *Model) handleAgentEvent(ev agent.Event) tea.Cmd {
 			m.assistantIdx = -1
 			m.activityAdd("→ " + c.Name)
 			m.currentTool = c.Name
+			m.updateStatusItem()
 			if m.runActive {
 				m.runTools++
 			}
@@ -880,6 +891,7 @@ func (m *Model) handleAgentEvent(ev agent.Event) tea.Cmd {
 		if m.state != string(ev.State) {
 			m.state = string(ev.State)
 			m.activityAdd("· " + m.state)
+			m.updateStatusItem()
 		}
 	case agent.EventNotice:
 		m.notice(ev.Text)
@@ -900,6 +912,7 @@ func (m *Model) handleAgentEvent(ev agent.Event) tea.Cmd {
 			m.finishRun(m.state)
 			m.runActive = false
 		}
+		m.finalizeStatus()
 		m.renderItems()
 	}
 	return waitForEvent(m.events)
@@ -1030,6 +1043,32 @@ func (m *Model) pickerView() string {
 	}
 	b.WriteString("\n" + m.styles.Muted.Render("↑/↓ select · enter switch · esc close · alt+n new"))
 	return m.styles.Palette.Width(90).Render(strings.TrimRight(b.String(), "\n"))
+}
+
+// updateStatusItem refreshes the live working row in the conversation.
+func (m *Model) updateStatusItem() {
+	if m.statusIdx < 0 || m.statusIdx >= len(m.items) || m.items[m.statusIdx].kind != "status" {
+		return
+	}
+	m.items[m.statusIdx].text = m.activityText()
+	m.renderItems()
+}
+
+// finalizeStatus turns the live row into a completion row.
+func (m *Model) finalizeStatus() {
+	if m.statusIdx < 0 || m.statusIdx >= len(m.items) || m.items[m.statusIdx].kind != "status" {
+		return
+	}
+	text := "✓ completed"
+	if m.lastError {
+		text = "✗ failed"
+	}
+	if len(m.runs) > 0 {
+		text += " in " + m.runs[0].Duration.Round(time.Second).String()
+	}
+	m.items[m.statusIdx].kind = "status-done"
+	m.items[m.statusIdx].text = text
+	m.statusIdx = -1
 }
 
 // runStat is one completed agent run.
@@ -1363,6 +1402,9 @@ func (m *Model) statusView() string {
 	if m.gitBranch != "" {
 		right = m.gitBranch + " │ " + right
 	}
+	if len(m.items) > 0 && !m.vp.AtBottom() {
+		left += m.styles.Warn.Render(" │ ↓ end to jump to latest")
+	}
 	gap := m.width - lipgloss.Width(left) - lipgloss.Width(right) - 2
 	if gap < 1 {
 		gap = 1
@@ -1525,6 +1567,10 @@ func (m *Model) renderItem(i int) string {
 			return m.styles.Assistant.Width(w).Render(it.text) + m.styles.Accent.Render("▍")
 		}
 		return renderMarkdown(it.text, w-2, m.theme.Glamour)
+	case "status":
+		return m.styles.Accent.Render(m.spinner.View()+" ") + m.styles.Muted.Width(w).Render(it.text)
+	case "status-done":
+		return m.styles.Muted.Width(w).Render(it.text)
 	case "notice":
 		return m.styles.Notice.Width(w).Render(it.text)
 	case "error":

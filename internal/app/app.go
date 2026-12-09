@@ -1124,3 +1124,24 @@ func (a *App) keySource() func() (string, error) {
 		return a.Credentials.Get(k.CredentialRef)
 	}
 }
+
+// RegisterModel adds a model to the session configuration and provider
+// registry. It is in-memory unless the user also updates the config file.
+func (a *App) RegisterModel(name string) error {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return fmt.Errorf("model name is empty")
+	}
+	for _, x := range a.Cfg.Models {
+		if x == name {
+			return fmt.Errorf("model %q is already registered", name)
+		}
+	}
+	a.Cfg.Models = append(a.Cfg.Models, name)
+	if a.Providers != nil {
+		if err := a.Providers.AddModel(a.Cfg.Provider, providers.Model{ID: name, Enabled: true}); err != nil && !strings.Contains(err.Error(), "already exists") {
+			return err
+		}
+	}
+	return nil
+}
