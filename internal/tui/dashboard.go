@@ -32,9 +32,9 @@ func (m *Model) leftNavView(width, height, top int) string {
 	t := m.theme
 	accent := lipgloss.NewStyle().Foreground(lipgloss.Color(t.Accent))
 	active := lipgloss.NewStyle().Foreground(lipgloss.Color(t.Accent2)).
-		Background(lipgloss.Color("#1A1030")).Bold(true).Padding(0, 1)
+		Background(surfaceColor(t)).Bold(true).Padding(0, 1)
 	hover := lipgloss.NewStyle().Foreground(lipgloss.Color(t.Accent2)).
-		Background(lipgloss.Color("#241640")).Padding(0, 1)
+		Background(surfaceColor(t)).Padding(0, 1)
 	idle := lipgloss.NewStyle().Foreground(lipgloss.Color(t.FG)).Padding(0, 1)
 
 	mark := []string{
@@ -97,14 +97,16 @@ func (m *Model) leftNavView(width, height, top int) string {
 			}
 		})
 	}
-	waveFrames := []string{"▁▃▅▇▅▃▁ ▂▄▆█▆▄▂", "▂▄▆█▆▄▂ ▁▃▅▇▅▃▁", "▃▅▇█▇▅▃ ▂▄▆█▆▄", "▂▄▆█▆▄▂ ▃▅▇█▇▅"}
-	lines = append(lines, "", "",
-		"  "+accent.Render(waveFrames[m.pulse%len(waveFrames)]),
-		"",
-		"  "+m.styles.Muted.Render("\"Build faster."),
-		"  "+m.styles.Muted.Render("Think deeper.\""),
-		"  "+m.styles.Muted.Render("— NimCode"),
-	)
+	if height >= 40 {
+		waveFrames := []string{"▁▃▅▇▅▃▁ ▂▄▆█▆▄▂", "▂▄▆█▆▄▂ ▁▃▅▇▅▃▁", "▃▅▇█▇▅▃ ▂▄▆█▆▄", "▂▄▆█▆▄▂ ▃▅▇█▇▅"}
+		lines = append(lines, "", "",
+			"  "+accent.Render(waveFrames[m.pulse%len(waveFrames)]),
+			"",
+			"  "+m.styles.Muted.Render("\"Build faster."),
+			"  "+m.styles.Muted.Render("Think deeper.\""),
+			"  "+m.styles.Muted.Render("— NimCode"),
+		)
+	}
 	for len(lines) < height {
 		lines = append(lines, "")
 	}
@@ -187,7 +189,7 @@ func (m *Model) dashboardView(width, height, top, leftW int) string {
 		{"/run", "Run anything"},
 	}
 	cardStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(t.FG)).
-		Background(lipgloss.Color("#14101F")).Padding(0, 1)
+		Background(surfaceColor(t)).Padding(0, 1)
 	cardW := width - 6
 	if cardW < 20 {
 		cardW = 20
@@ -196,7 +198,7 @@ func (m *Model) dashboardView(width, height, top, leftW int) string {
 	for i := range cards {
 		cs := cardStyle
 		if m.hoverID == "card-"+cards[i].cmd {
-			cs = cs.Background(lipgloss.Color("#241640"))
+			cs = cs.Background(surfaceColor(t))
 		}
 		line := accent.Render(cards[i].cmd) + "  " + m.styles.Muted.Render(cards[i].label)
 		add("  " + cs.Width(cardW).Render(line))

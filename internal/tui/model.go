@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"regexp"
 	"runtime"
 	"strings"
@@ -1071,8 +1072,13 @@ func (m *Model) finishRun(result string) {
 	if len(m.runs) > 50 {
 		m.runs = m.runs[:50]
 	}
-	m.notice(fmt.Sprintf("run summary · %s · %s · %d tool(s) · in %d / out %d tokens · %s",
-		dur.Round(100*time.Millisecond), m.app.Cfg.Model, m.runTools, m.runIn, m.runOut, result))
+	line1 := fmt.Sprintf("run summary · %s", dur.Round(100*time.Millisecond))
+	if m.width >= 110 {
+		line1 += " · " + m.app.Cfg.Model
+	}
+	line1 += fmt.Sprintf(" · %d tool(s)", m.runTools)
+	line2 := fmt.Sprintf("in %d / out %d tokens · %s", m.runIn, m.runOut, result)
+	m.notice(line1 + "\n" + line2)
 }
 
 func outcomeState(o tools.Outcome) string {
@@ -1084,6 +1090,38 @@ func outcomeState(o tools.Outcome) string {
 		return "denied"
 	}
 	return "failed"
+}
+
+// paintFrame fills every cell with the theme background so stale terminal
+// content cannot show through. It is skipped off-terminal (tests, pipes) and
+// when NO_COLOR is set, keeping golden output deterministic.
+func (m *Model) paintFrame(view string) string {
+	if m.theme.BG == "" || os.Getenv("NO_COLOR") != "" {
+		return view
+	}
+	if info, err := os.Stdout.Stat(); err != nil || info.Mode()&os.ModeCharDevice == 0 {
+		return view
+	}
+	open := ansiBackground(m.theme.BG)
+	if open == "" {
+		return view
+	}
+	const reset = "\x1b[0m"
+	lines := strings.Split(view, "\n")
+	for i, line := range lines {
+		line = strings.ReplaceAll(line, reset, reset+open)
+		if w := lipgloss.Width(line); w < m.width {
+			line += open + strings.Repeat(" ", m.width-w)
+		}
+		lines[i] = open + line + reset
+	}
+	for len(lines) < m.height {
+		lines = append(lines, open+strings.Repeat(" ", m.width)+reset)
+	}
+	if len(lines) > m.height {
+		lines = lines[:m.height]
+	}
+	return strings.Join(lines, "\n")
 }
 
 // RenderFrame renders exactly one frame at a fixed size. It is used by the
@@ -1152,7 +1190,7 @@ func (m *Model) View() string {
 		parts = append(parts, m.suggestionView())
 	}
 	parts = append(parts, composer, status)
-	return lipgloss.JoinVertical(lipgloss.Left, parts...)
+	return m.paintFrame(lipgloss.JoinVertical(lipgloss.Left, parts...))
 }
 
 func (m *Model) layout() {
@@ -1240,10 +1278,15 @@ func (m *Model) suggestionView() string {
 }
 
 func (m *Model) sidebarWidth() int {
-	if !m.sidebarOn || m.width < 84 {
+	if !m.sidebarOn {
 		return 0
 	}
-	return clamp(m.width*20/100, 24, 38)
+	candidate := clamp(m.width*20/100, 32, 40)
+	// Never squeeze the chat below ~60 columns for the info panel.
+	if m.width-m.leftNavWidth()-candidate < 60 {
+		return 0
+	}
+	return candidate
 }
 
 func clamp(v, lo, hi int) int {
@@ -1265,8 +1308,11 @@ func (m *Model) toggleSidebar() {
 // headerView renders the brand line.
 func (m *Model) headerView() string {
 	t := m.theme
-	tab := lipgloss.NewStyle().Foreground(lipgloss.Color(t.Accent2)).
-		Background(lipgloss.Color("#1A1030")).Bold(true).Padding(0, 1).Render("◆ NimCode")
+	tabStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(t.Accent2)).Bold(true).Padding(0, 1)
+	if t.Surface != "" {
+		tabStyle = tabStyle.Background(color(t.Surface))
+	}
+	tab := tabStyle.Render("◆ NimCode")
 	newAction := "  " + lipgloss.NewStyle().Foreground(lipgloss.Color(t.Accent)).Render("+ New")
 	newX := lipgloss.Width(tab) + 2
 	m.addHotspot("header-new", newX, 0, newX+len("+ New"), 1, func() tea.Cmd { m.createSession(); return nil })
@@ -1559,8 +1605,8 @@ func (m *Model) renderItems() {
 	for i := range m.items {
 		parts = append(parts, m.renderItem(i))
 	}
-	content := strings.Join(parts, "\n\n")
-	if content == "" {
+	content := "\n" + strings.Join(parts, "\n\n")
+	if strings.TrimSpace(content) == "" {
 		content = m.welcome()
 	}
 	m.vp.SetContent(content)

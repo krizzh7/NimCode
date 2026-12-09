@@ -226,7 +226,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("base_url", "")
 	v.SetDefault("api_key_env", "")
 	v.SetDefault("workspace", "")
-	v.SetDefault("theme", "obsidian")
+	v.SetDefault("theme", "navy")
 	v.SetDefault("sidebar", true)
 	v.SetDefault("auto_approve", false)
 	v.SetDefault("shell_timeout", "30s")
@@ -437,8 +437,12 @@ func (c *Config) normalize() {
 
 func normalizeTheme(theme string) string {
 	switch strings.ToLower(strings.TrimSpace(theme)) {
-	case "", "obsidian", "violet":
+	case "", "navy":
+		return "navy"
+	case "obsidian", "violet":
 		return "obsidian"
+	case "terminal", "light":
+		return strings.ToLower(strings.TrimSpace(theme))
 	case "mocha", "catppuccin", "catppuccin-mocha":
 		return "mocha"
 	case "tokyo", "tokyo-night", "tokyonight":
@@ -471,7 +475,7 @@ func (c *Config) Validate() error {
 		problems = append(problems, err.Error())
 	}
 	switch c.Theme {
-	case "obsidian", "mocha", "tokyo", "mono":
+	case "navy", "terminal", "light", "obsidian", "mocha", "tokyo", "mono":
 	default:
 		problems = append(problems, fmt.Sprintf("theme %q is not obsidian, mocha, tokyo, or mono", c.Theme))
 	}
@@ -722,7 +726,7 @@ model: nvidia/nemotron-3.5-lightning-30b-a3b
 base_url: https://integrate.api.nvidia.com/v1
 api_key_env: NVIDIA_API_KEY
 workspace: ""
-theme: obsidian
+theme: navy
 sidebar: true
 auto_approve: false
 shell_timeout: 30s

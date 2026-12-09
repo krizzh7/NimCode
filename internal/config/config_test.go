@@ -26,7 +26,7 @@ func TestLoadDefaultsAndFlagOverride(t *testing.T) {
 	if cfg.MaxSteps != 0 {
 		t.Fatalf("steps %d", cfg.MaxSteps)
 	}
-	if cfg.Theme != "obsidian" {
+	if cfg.Theme != "navy" {
 		t.Fatalf("theme %s", cfg.Theme)
 	}
 	model := "custom-model"

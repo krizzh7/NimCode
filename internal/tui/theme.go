@@ -1,6 +1,11 @@
 package tui
 
-import "github.com/charmbracelet/lipgloss"
+import (
+	"fmt"
+	"strings"
+
+	"github.com/charmbracelet/lipgloss"
+)
 
 // Theme is a named terminal color palette.
 type Theme struct {
@@ -23,6 +28,23 @@ type Theme struct {
 
 // Themes are the built-in palettes.
 var Themes = []Theme{
+	{
+		Name: "navy", BG: "#0f1320", Surface: "#151b2b", FG: "#d6dbea", Muted: "#7a84a3",
+		Accent: "#a78bfa", Accent2: "#8b5cf6", Success: "#4ade80", Warn: "#fbbf24",
+		Error: "#f87171", Border: "#2a3350", User: "#a78bfa", Assistant: "#d6dbea",
+		Tool: "#a78bfa", Glamour: "dracula",
+	},
+	{
+		Name: "terminal", BG: "", Surface: "", FG: "15", Muted: "245", Accent: "15", Accent2: "250",
+		Success: "10", Warn: "11", Error: "9", Border: "240", User: "15", Assistant: "15",
+		Tool: "250", Glamour: "notty",
+	},
+	{
+		Name: "light", BG: "#f5f5fa", Surface: "#ffffff", FG: "#1e1e2e", Muted: "#6c7086",
+		Accent: "#7c3aed", Accent2: "#a78bfa", Success: "#16a34a", Warn: "#d97706",
+		Error: "#dc2626", Border: "#cbd5e1", User: "#6d28d9", Assistant: "#1e1e2e",
+		Tool: "#7c3aed", Glamour: "light",
+	},
 	{
 		Name: "obsidian", BG: "#080810", Surface: "#141420", FG: "#E6E6F0", Muted: "#8B8BA7", Accent: "#793BFF",
 		Accent2: "#A78BFA", Success: "#4ADE80", Warn: "#FBBF24", Error: "#F87171",
@@ -160,4 +182,17 @@ func NewStyles(t Theme) Styles {
 	s.Muted = lipgloss.NewStyle().Foreground(color(t.Muted))
 	s.Spinner = lipgloss.NewStyle().Foreground(color(t.Accent))
 	return s
+}
+
+// ansiBackground returns a truecolor background escape for a hex color, or ""
+// when the value is not a hex color (for example an ANSI index).
+func ansiBackground(hexColor string) string {
+	if !strings.HasPrefix(hexColor, "#") || len(hexColor) != 7 {
+		return ""
+	}
+	var r, g, b int
+	if _, err := fmt.Sscanf(hexColor, "#%02x%02x%02x", &r, &g, &b); err != nil {
+		return ""
+	}
+	return fmt.Sprintf("\x1b[48;2;%d;%d;%dm", r, g, b)
 }

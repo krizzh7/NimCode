@@ -974,7 +974,7 @@ func TestResponsiveWidths(t *testing.T) {
 	m, _ := testModel(t)
 	for _, tc := range []struct{ width, lmin, lmax, rmin, rmax int }{
 		{80, 0, 0, 0, 0},
-		{100, 18, 30, 24, 38},
+		{100, 18, 30, 0, 0},
 		{120, 18, 30, 24, 38},
 		{160, 18, 30, 24, 38},
 	} {
