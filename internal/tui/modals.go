@@ -6,6 +6,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // Modal owns keyboard input while it is on the stack. Agent events and ticks
@@ -23,28 +24,43 @@ func (m *Model) popModal() {
 	}
 }
 
-// overlayCentered splices modal lines over the frame, centered. The rows the
-// modal covers are replaced (the modal is opaque); the rest of the app stays.
+// overlayCentered splices only the modal's columns into each affected row so
+// the content to its left and right stays intact. Cutting is ANSI-aware.
 func overlayCentered(frame, modal string, width, height int) string {
 	frameLines := strings.Split(frame, "\n")
 	modalLines := strings.Split(modal, "\n")
-	start := (height - len(modalLines)) / 2
-	if start < 0 {
-		start = 0
+	modalW := 0
+	for _, ml := range modalLines {
+		if w := ansi.StringWidth(ml); w > modalW {
+			modalW = w
+		}
+	}
+	if modalW > width {
+		modalW = width
+	}
+	startRow := (height - len(modalLines)) / 2
+	if startRow < 0 {
+		startRow = 0
+	}
+	left := (width - modalW) / 2
+	if left < 0 {
+		left = 0
 	}
 	for i, ml := range modalLines {
-		row := start + i
+		row := startRow + i
 		if row >= height {
 			break
 		}
 		for len(frameLines) <= row {
 			frameLines = append(frameLines, "")
 		}
-		pad := (width - lipgloss.Width(ml)) / 2
-		if pad < 0 {
-			pad = 0
+		orig := frameLines[row]
+		leftPart := ansi.Truncate(orig, left, "")
+		if w := ansi.StringWidth(leftPart); w < left {
+			leftPart += strings.Repeat(" ", left-w)
 		}
-		frameLines[row] = strings.Repeat(" ", pad) + ml
+		rightPart := ansi.TruncateLeft(orig, left+modalW, "")
+		frameLines[row] = leftPart + ml + rightPart
 	}
 	if len(frameLines) > height {
 		frameLines = frameLines[:height]

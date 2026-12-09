@@ -212,6 +212,33 @@ func (m *Model) commandHint() string {
 	return strings.Join(matches, "  ") + "   · tab completes"
 }
 
+// looksLikeAPIKey reports whether text resembles a credential. It is a
+// safety net, not a validator: known prefixes or a long mixed token qualify.
+func looksLikeAPIKey(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" || strings.ContainsAny(s, " \n\t") {
+		return false
+	}
+	for _, prefix := range []string{"nvapi-", "sk-", "sk-ant-", "sk-or-", "gsk_", "AIza", "xai-"} {
+		if strings.HasPrefix(s, prefix) && len(s) >= 20 {
+			return true
+		}
+	}
+	if len(s) >= 40 {
+		var letters, digits bool
+		for _, r := range s {
+			switch {
+			case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z':
+				letters = true
+			case r >= '0' && r <= '9':
+				digits = true
+			}
+		}
+		return letters && digits
+	}
+	return false
+}
+
 // tailArgs returns args without the first element, safely for empty input.
 func tailArgs(args []string) []string {
 	if len(args) < 2 {

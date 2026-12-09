@@ -1397,3 +1397,58 @@ func TestModelNotFoundOffersRevert(t *testing.T) {
 		t.Fatalf("no revert offer: %+v", m.confirm)
 	}
 }
+
+func TestOverlayKeepsBackgroundContent(t *testing.T) {
+	row := "AAAA-left" + strings.Repeat("-", 40) + "right-BBBB"
+	frame := strings.Join([]string{row, row, row, row, row}, "\n")
+	modal := "╭────╮\n│ MN │\n╰────╯"
+	out := overlayCentered(frame, modal, 60, 5)
+	lines := strings.Split(out, "\n")
+	if len(lines) != 5 {
+		t.Fatalf("unexpected frame size: %d", len(lines))
+	}
+	found := false
+	for _, line := range lines {
+		if strings.Contains(line, "MN") {
+			found = true
+			if !strings.Contains(line, "AAAA-left") {
+				t.Fatalf("left content lost: %q", line)
+			}
+			if !strings.Contains(line, "right-BBBB") {
+				t.Fatalf("right content lost: %q", line)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("modal not rendered")
+	}
+}
+
+func TestAPIKeyTypedInChatIsNotSent(t *testing.T) {
+	m, _ := testModel(t)
+	beforeItems := len(m.items)
+	beforeHistory := len(m.history)
+	key := "nvapi-abcdefghijklmnopqrstuvwxyz123456"
+	m = typeText(t, m, key)
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+	if m.input.Value() != "" {
+		t.Fatalf("key left in input: %q", m.input.Value())
+	}
+	if len(m.items) != beforeItems {
+		t.Fatal("key reached the transcript")
+	}
+	if len(m.history) != beforeHistory {
+		t.Fatal("key reached command history")
+	}
+	if len(m.app.Agent.History()) != 0 {
+		t.Fatal("key reached the agent")
+	}
+	if !strings.Contains(m.statusMsg, "API key") {
+		t.Fatalf("no warning: %q", m.statusMsg)
+	}
+	// Ordinary text is still accepted.
+	m = typeText(t, m, "hello")
+	if m.input.Value() != "hello" {
+		t.Fatalf("normal input blocked: %q", m.input.Value())
+	}
+}

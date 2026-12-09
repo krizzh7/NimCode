@@ -819,6 +819,14 @@ func (m *Model) submit() tea.Cmd {
 		}
 		return nil
 	}
+	if looksLikeAPIKey(raw) {
+		// Never send or store a credential typed into chat.
+		m.input.SetValue("")
+		m.input.CursorEnd()
+		m.syncInputHeight()
+		m.toast("That looks like an API key. Not sent. Open /model to add it safely.")
+		return nil
+	}
 	m.history = append(m.history, raw)
 	m.histIdx = len(m.history)
 	m.browsing = false
