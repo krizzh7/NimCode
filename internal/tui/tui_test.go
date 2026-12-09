@@ -1331,7 +1331,7 @@ func TestModelModalOwnsKeyboard(t *testing.T) {
 	if len(m.modals) != 1 {
 		t.Fatal("modal did not open")
 	}
-	m = typeText(t, m, "abc")
+	m = typeText(t, m, "xyz")
 	if m.input.Value() != "" {
 		t.Fatalf("keys reached the chat input while the modal was open: %q", m.input.Value())
 	}
@@ -1450,5 +1450,58 @@ func TestAPIKeyTypedInChatIsNotSent(t *testing.T) {
 	m = typeText(t, m, "hello")
 	if m.input.Value() != "hello" {
 		t.Fatalf("normal input blocked: %q", m.input.Value())
+	}
+}
+
+func TestAddModelFormStoresKeySafely(t *testing.T) {
+	m, _ := testModel(t)
+	m = typeText(t, m, "/model")
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("a")})
+	if len(m.modals) != 2 {
+		t.Fatalf("form not open: %d modals", len(m.modals))
+	}
+	form := m.modals[1].(*modelForm)
+	// The key is required.
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+	if !strings.Contains(form.err, "required") {
+		t.Fatalf("empty key accepted: %q", form.err)
+	}
+	key := "nvapi-testkey-abcdefghijklmnop123456"
+	for _, r := range key {
+		m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+	}
+	if providerPresets[form.providerIdx].ID != "nvidia" {
+		t.Fatalf("provider not detected: %s", providerPresets[form.providerIdx].ID)
+	}
+	frame := m.View()
+	if strings.Contains(frame, key) {
+		t.Fatal("API key appears in the frame")
+	}
+	if !strings.Contains(frame, "••••") {
+		t.Fatal("API key is not masked")
+	}
+	form.field = 2
+	for _, r := range "test-model" {
+		m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+	}
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+	if len(m.modals) != 1 {
+		t.Fatalf("form did not close: %d", len(m.modals))
+	}
+	ref := "provider.nvidia.test-model"
+	if !m.app.Credentials.Has(ref) {
+		t.Fatalf("credential not stored: %v", m.app.Credentials.Names())
+	}
+	if got, err := m.app.Credentials.Get(ref); err != nil || got != key {
+		t.Fatalf("stored credential: %q %v", got, err)
+	}
+	for _, it := range m.items {
+		if strings.Contains(it.text, key) {
+			t.Fatal("key leaked into the transcript")
+		}
+	}
+	if !strings.Contains(m.statusMsg, "Added test-model") {
+		t.Fatalf("toast: %q", m.statusMsg)
 	}
 }
