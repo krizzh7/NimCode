@@ -69,7 +69,7 @@ type Spec struct {
 // Specs is the command catalog.
 var Specs = []Spec{
 	{Name: "help", Usage: "/help", Help: "show commands and keybindings"},
-	{Name: "model", Usage: "/model [name]", Help: "show or switch the model"},
+	{Name: "model", Usage: "/model [list|current|add <name>|--force <name>|<name>]", Help: "show, register, or switch the model"},
 	{Name: "provider", Usage: "/provider [name]", Help: "show or switch the provider (restarts the client)"},
 	{Name: "theme", Usage: "/theme [mocha|tokyo|mono]", Help: "switch the color theme"},
 	{Name: "agent", Usage: "/agent", Help: "enter autonomous agent mode"},

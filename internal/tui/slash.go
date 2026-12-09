@@ -237,38 +237,57 @@ func (m *Model) executeSlash(raw string) tea.Cmd {
 		m.appendHelp()
 
 	case "model":
-		if len(cmd.Args) > 0 && cmd.Args[0] == "add" {
-			if len(cmd.Args) < 2 {
+		args := cmd.Args
+		if len(args) > 0 && args[0] == "add" {
+			if len(args) < 2 {
 				m.errored("usage: /model add <name>")
 				return nil
 			}
-			if err := m.app.RegisterModel(cmd.Args[1]); err != nil {
+			if err := m.app.RegisterModel(args[1]); err != nil {
 				m.errored(err.Error())
 			} else {
-				m.notice("model registered: " + cmd.Args[1] + " (add it to config to persist)")
+				m.notice("model registered: " + args[1] + " (add it to config to persist)")
 			}
 			return nil
 		}
-		if len(cmd.Args) == 0 {
-			list := []string{m.app.Cfg.Model}
-			for _, x := range m.app.Cfg.Models {
-				if x != m.app.Cfg.Model {
-					list = append(list, x)
-				}
+		// Reserved subcommands display only and can never be model names.
+		if len(args) == 0 || (len(args) == 1 && (args[0] == "list" || args[0] == "show" || args[0] == "current")) {
+			m.showModelInfo()
+			return nil
+		}
+		force := false
+		name := ""
+		if args[0] == "--force" {
+			force = true
+			if len(args) < 2 {
+				m.errored("usage: /model --force <name>")
+				return nil
 			}
-			m.notice("model: " + m.app.Cfg.Model + "\nAvailable:\n  " + strings.Join(list, "\n  ") + "\nSwitch with /model <name>")
+			name = args[1]
+		} else {
+			name = args[0]
+		}
+		maxArgs := 1
+		if force {
+			maxArgs = 2
+		}
+		if len(args) > maxArgs {
+			m.errored(fmt.Sprintf("Unknown option %q. Usage: /model [list|current|add <name>|--force <name>|<name>]", args[maxArgs]))
 			return nil
 		}
 		ctx, cancel := m.bg()
 		defer cancel()
-		pkg, err := m.app.SwitchModelWithContext(ctx, cmd.Args[0])
+		pkg, warn, err := m.app.SwitchModelValidated(ctx, name, force)
 		if err != nil {
 			m.errored(err.Error())
-		} else {
-			m.notice("model switched to " + cmd.Args[0])
-			if len(pkg.Summarized) > 0 || len(pkg.Excluded) > 0 {
-				m.notice(pkg.Report())
-			}
+			return nil
+		}
+		m.notice("model switched to " + name)
+		if warn != "" {
+			m.notice(warn)
+		}
+		if len(pkg.Summarized) > 0 || len(pkg.Excluded) > 0 {
+			m.notice(pkg.Report())
 		}
 
 	case "provider":
@@ -1107,6 +1126,22 @@ func (m *Model) runShell(command string) tea.Cmd {
 	return func() tea.Msg {
 		return runResultMsg{outcome: exec.Execute(context.Background(), tools.Call{ID: "dashboard-run", Name: "run_bash", Arguments: string(args)})}
 	}
+}
+
+// showModelInfo prints the current model and available choices.
+func (m *Model) showModelInfo() {
+	cur := m.app.Cfg.Model
+	var b strings.Builder
+	fmt.Fprintf(&b, "current: %s\nprovider: %s\navailable:\n", cur, m.app.Cfg.Provider)
+	for _, x := range m.app.AvailableModels() {
+		mark := " "
+		if x == cur {
+			mark = "*"
+		}
+		fmt.Fprintf(&b, "  %s %s\n", mark, x)
+	}
+	b.WriteString("\n/model <name> switches · /model --force <name> accepts an unlisted model")
+	m.notice(strings.TrimRight(b.String(), "\n"))
 }
 
 func (m *Model) runMemory(args []string) tea.Cmd {

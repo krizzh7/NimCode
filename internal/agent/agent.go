@@ -483,9 +483,13 @@ func (a *Agent) consume(ctx context.Context, stream provider.Stream, em func(Eve
 			acc.add(d)
 		}
 		if ev.Usage != nil {
+			// Providers may repeat cumulative usage in every chunk; keep only
+			// the final object and emit it once after the stream ends.
 			usage = ev.Usage
-			emit(em, Event{Kind: EventUsage, Usage: ev.Usage})
 		}
+	}
+	if usage != nil {
+		emit(em, Event{Kind: EventUsage, Usage: usage})
 	}
 	return text.String(), acc.calls(), usage, nil
 }

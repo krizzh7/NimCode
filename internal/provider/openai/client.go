@@ -47,6 +47,14 @@ func (e *APIError) Hint() string {
 	case http.StatusForbidden:
 		return "access denied for this model or account"
 	case http.StatusNotFound:
+		low := strings.ToLower(e.Body)
+		trimmed := strings.TrimSpace(e.Body)
+		if strings.HasPrefix(trimmed, "<") || (!strings.Contains(low, "model") && !strings.HasPrefix(trimmed, "{")) {
+			return "endpoint not found: check base_url and the API path"
+		}
+		if strings.Contains(low, "model") {
+			return "model not found: check the model name (/model)"
+		}
 		return "model or endpoint not found; check the model name and base_url"
 	case http.StatusRequestTimeout:
 		return "the provider timed out; retry the request"

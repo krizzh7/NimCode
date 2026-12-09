@@ -1267,3 +1267,55 @@ func TestTranscriptTurnStyling(t *testing.T) {
 		t.Fatalf("left bars missing on some lines: %d", strings.Count(v, "▌"))
 	}
 }
+
+func TestModelCommandParsing(t *testing.T) {
+	m, _ := testModel(t)
+	before := m.app.Cfg.Model
+	for _, input := range []string{"/model show", "/model list", "/model current", "/model"} {
+		m = typeText(t, m, input)
+		m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+		if m.app.Cfg.Model != before {
+			t.Fatalf("%q changed the model to %q", input, m.app.Cfg.Model)
+		}
+	}
+	// Unknown model: rejected, unchanged, with a suggestion.
+	m = typeText(t, m, "/model fake-modl")
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+	if m.app.Cfg.Model != before {
+		t.Fatalf("invalid model was applied: %q", m.app.Cfg.Model)
+	}
+	last := m.items[len(m.items)-1]
+	if last.kind != "error" || !strings.Contains(last.text, "No model named") {
+		t.Fatalf("error: %+v", last)
+	}
+	// Extra arguments are rejected.
+	m = typeText(t, m, "/model a b")
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+	if m.app.Cfg.Model != before || !strings.Contains(m.items[len(m.items)-1].text, "Unknown option") {
+		t.Fatalf("extra args accepted: %q", m.app.Cfg.Model)
+	}
+	// Valid model switches.
+	if err := m.app.RegisterModel("second-model"); err != nil {
+		t.Fatal(err)
+	}
+	m = typeText(t, m, "/model second-model")
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+	if m.app.Cfg.Model != "second-model" {
+		t.Fatalf("valid model not applied: %q", m.app.Cfg.Model)
+	}
+	// Forced unlisted model is applied with a warning.
+	m = typeText(t, m, "/model --force unlisted-model")
+	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+	if m.app.Cfg.Model != "unlisted-model" {
+		t.Fatalf("forced model not applied: %q", m.app.Cfg.Model)
+	}
+	foundWarn := false
+	for _, it := range m.items {
+		if strings.Contains(it.text, "unverified") {
+			foundWarn = true
+		}
+	}
+	if !foundWarn {
+		t.Fatal("forced model did not warn")
+	}
+}
