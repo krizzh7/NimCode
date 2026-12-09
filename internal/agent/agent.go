@@ -54,6 +54,7 @@ type EventKind string
 
 const (
 	EventText      EventKind = "text"
+	EventReasoning EventKind = "reasoning"
 	EventNotice    EventKind = "notice"
 	EventToolStart EventKind = "tool_start"
 	EventToolEnd   EventKind = "tool_end"
@@ -473,6 +474,9 @@ func (a *Agent) consume(ctx context.Context, stream provider.Stream, em func(Eve
 			}
 			text.WriteString(ev.Text)
 			emit(em, Event{Kind: EventText, Text: ev.Text})
+		}
+		if ev.Reasoning != "" {
+			emit(em, Event{Kind: EventReasoning, Text: ev.Reasoning})
 		}
 		for _, d := range ev.ToolDeltas {
 			acc.add(d)

@@ -41,6 +41,7 @@ type ToolDelta struct {
 // Event is one streaming update.
 type Event struct {
 	Text       string
+	Reasoning  string
 	ToolDeltas []ToolDelta
 	Usage      *Usage
 	Finish     string

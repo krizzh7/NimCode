@@ -1195,3 +1195,20 @@ func TestActivityIsLiveAndSingleSourced(t *testing.T) {
 		t.Fatalf("tool phase: %q", tool)
 	}
 }
+
+func TestReasoningTokensInActivity(t *testing.T) {
+	m, _ := testModel(t)
+	m.events = make(chan agent.Event, 8)
+	m.streaming = true
+	m.runActive = true
+	m.runStart = time.Now()
+	m.lastEventAt = time.Now()
+	m, _ = step(t, m, agentEventMsg(agent.Event{Kind: agent.EventReasoning, Text: "a long stretch of private reasoning text"}))
+	if m.reasoningTokens == 0 {
+		t.Fatal("reasoning tokens were not counted")
+	}
+	text := m.activityText()
+	if !strings.Contains(text, "reasoning tokens") {
+		t.Fatalf("reasoning phase not shown: %q", text)
+	}
+}

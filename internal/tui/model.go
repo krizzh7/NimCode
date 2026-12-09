@@ -121,15 +121,16 @@ type Model struct {
 	panel        string
 	pulse        int
 
-	runActive   bool
-	runStart    time.Time
-	runCommand  string
-	lastEventAt time.Time
-	runTools    int
-	runIn       int
-	runOut      int
-	runs        []runStat
-	memMB       int64
+	runActive       bool
+	runStart        time.Time
+	runCommand      string
+	lastEventAt     time.Time
+	runTools        int
+	runIn           int
+	runOut          int
+	reasoningTokens int
+	runs            []runStat
+	memMB           int64
 }
 
 type agentEventMsg agent.Event
@@ -813,6 +814,7 @@ func (m *Model) submit() tea.Cmd {
 	m.runStart = time.Now()
 	m.runCommand = raw
 	m.runTools, m.runIn, m.runOut = 0, 0, 0
+	m.reasoningTokens = 0
 	return m.startRun(func(ctx context.Context, em func(agent.Event)) error {
 		return m.app.Send(ctx, raw, em)
 	})
@@ -895,6 +897,10 @@ func (m *Model) handleAgentEvent(ev agent.Event) tea.Cmd {
 			}
 			m.renderItems()
 		}
+	case agent.EventReasoning:
+		m.reasoningTokens += len(ev.Text)/4 + 1
+		m.renderItems()
+
 	case agent.EventUsage:
 		if ev.Usage != nil {
 			m.usageIn += ev.Usage.InputTokens
@@ -1453,6 +1459,8 @@ func (m *Model) activityText() string {
 		icon, label = "⚙", "Running tool: "+m.currentTool+"…"
 	case m.state != "" && m.state != "idle" && m.state != "reasoning" && m.state != "done":
 		label = m.state + "…"
+	case m.reasoningTokens > 0 && m.runOut == 0:
+		label = fmt.Sprintf("Thinking… (↓ %d reasoning tokens)", m.reasoningTokens)
 	case !m.lastEventAt.IsZero() && time.Since(m.lastEventAt) > 15*time.Second:
 		label = fmt.Sprintf("Still waiting for the model… (%s since the last event)", time.Since(m.lastEventAt).Round(time.Second))
 	case m.runOut > 0:
