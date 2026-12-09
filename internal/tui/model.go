@@ -99,7 +99,6 @@ type Model struct {
 	scheduling      bool
 	runFinishing    bool
 	currentTool     string
-	statusIdx       int
 	updateAvailable *update.Info
 	dismissedUpdate string
 	comparing       bool
@@ -170,24 +169,13 @@ func New(a *app.App, approver *Approver) *Model {
 	}
 	m.vp = viewport.New(80, 20)
 	m.vp.MouseWheelEnabled = true
-	bg := th.Surface
-	if bg == "" {
-		bg = th.BG
-	}
-	if bg != "" {
-		m.vp.Style = lipgloss.NewStyle().Background(color(bg))
+	if th.BG != "" {
+		m.vp.Style = lipgloss.NewStyle().Background(color(th.BG))
 	}
 	m.input = textarea.New()
 	m.input.Placeholder = "Message NimCode…  (/help for commands)"
 	m.input.Prompt = "❯ "
-	m.input.SetPromptFunc(2, func(line int) string {
-		if line == 0 {
-			return m.styles.Accent.Render("❯ ")
-		}
-		return "  "
-	})
-	m.input.MaxHeight = 6
-	m.input.SetHeight(1)
+	m.input.MaxHeight = 8
 	m.input.CharLimit = 0
 	m.input.ShowLineNumbers = false
 	m.input.KeyMap.InsertNewline = key.NewBinding(key.WithKeys("ctrl+j", "alt+enter", "shift+enter"))
@@ -893,7 +881,6 @@ func (m *Model) handleAgentEvent(ev agent.Event) tea.Cmd {
 			m.assistantIdx = -1
 			m.activityAdd("→ " + c.Name)
 			m.currentTool = c.Name
-			m.updateStatusItem()
 			if m.runActive {
 				m.runTools++
 			}
@@ -1288,7 +1275,21 @@ func (m *Model) composerHeight() int {
 	if lines > 6 {
 		lines = 6
 	}
-	return lines + 3 // border + hint footer
+	return lines + 4 // border + hint footer + model line
+}
+
+// updateNotice renders the dismissable update strip when a newer release is
+// known. It is hidden once dismissed for that version.
+func (m *Model) updateNotice() (string, int) {
+	if m.updateAvailable == nil || m.updateAvailable.Latest == m.dismissedUpdate {
+		return "", 0
+	}
+	info := m.updateAvailable
+	text := fmt.Sprintf("✨ Update available: %s → %s   ·   run: nimcode update   ·   alt+u dismiss", info.Current, info.Latest)
+	if info.URL != "" {
+		text += "   ·   " + info.URL
+	}
+	return m.styles.Warn.Width(m.width).Render(truncate(text, m.width-2)), 1
 }
 
 // updateNotice renders the dismissable update strip when a newer release is
@@ -1338,12 +1339,7 @@ func (m *Model) sidebarWidth() int {
 	if !m.sidebarOn {
 		return 0
 	}
-	candidate := clamp(m.width*20/100, 32, 40)
-	// Never squeeze the chat below ~60 columns for the info panel.
-	if m.width-m.leftNavWidth()-candidate < 60 {
-		return 0
-	}
-	return candidate
+	return clamp(m.width*20/100, 24, 38)
 }
 
 func clamp(v, lo, hi int) int {
@@ -1455,7 +1451,7 @@ func (m *Model) handlePanelKey(msg tea.KeyMsg) tea.Cmd {
 
 func (m *Model) composerView() string {
 	style := m.styles.Composer.Width(m.width-8).Padding(0, 2)
-	if m.focus == "conv" || len(m.modals) > 0 {
+	if m.focus == "conv" {
 		style = style.BorderForeground(lipgloss.Color(m.theme.Border))
 	}
 	var hint string
@@ -1481,13 +1477,33 @@ func (m *Model) composerView() string {
 	if room < 8 {
 		room = 8
 	}
-	hint = truncate(hint, room)
-	gap := avail - lipgloss.Width(hint) - lipgloss.Width(right)
-	if gap < 1 {
-		gap = 1
+	max := m.width - 12
+	if max < 20 {
+		max = 20
 	}
-	footer := m.styles.Muted.Render(hint) + strings.Repeat(" ", gap) + m.styles.Muted.Render(right)
-	return style.Render(m.input.View() + "\n" + footer)
+	footer := m.styles.Muted.Render(truncate(hint+meta, max))
+	modelLine := m.styles.Muted.Render(m.app.Cfg.Provider+" · "+m.app.Cfg.Model) +
+		m.styles.Muted.Render("   ·   ↵ send")
+	return style.Render(m.input.View() + "\n" + footer + "\n" + modelLine)
+}
+
+// activityText describes what the agent is actually doing right now.
+func (m *Model) activityText() string {
+	label := m.state
+	icon := m.spinner.View()
+	if m.currentTool != "" {
+		label = "running " + m.currentTool
+		icon = "⚙"
+	}
+	if m.approval != nil {
+		label = "awaiting approval"
+		icon = "⏸"
+	}
+	elapsed := ""
+	if m.runActive {
+		elapsed = " · " + time.Since(m.runStart).Round(time.Second).String()
+	}
+	return icon + " " + label + elapsed + " · ctrl+c cancels"
 }
 
 // activityText describes what the agent is actually doing right now.
@@ -1548,18 +1564,11 @@ func (m *Model) statusView() string {
 	if m.gitBranch != "" {
 		right = m.gitBranch + " │ " + right
 	}
-	if len(m.items) > 0 && !m.vp.AtBottom() {
-		left += m.styles.Warn.Render(" │ ↓ end to jump to latest")
-	}
 	gap := m.width - lipgloss.Width(left) - lipgloss.Width(right) - 2
 	if gap < 1 {
 		gap = 1
 	}
-	line := left + strings.Repeat(" ", gap) + m.styles.Muted.Render(right)
-	if lipgloss.Width(line) > m.width {
-		line = truncate(stripANSI(line), m.width)
-	}
-	return m.styles.StatusBar.Width(m.width).Render(line)
+	return m.styles.StatusBar.Width(m.width).Render(left + strings.Repeat(" ", gap) + m.styles.Muted.Render(right))
 }
 
 func shortPath(p string) string {
@@ -1601,8 +1610,8 @@ func (m *Model) sidebarView(width, height int) string {
 			return "run: idle"
 		}(), width),
 		m.styles.SideLabel.Render("CONTEXT"),
-		m.val(contextUsage(snap.ContextTokens, snap.ContextCapacity), width),
-		contextGauge(m, snap.ContextTokens, snap.ContextCapacity),
+		m.val(contextUsage(snap.ContextTokens, snap.ContextBudget), width),
+		contextGauge(m, snap.ContextTokens, snap.ContextBudget),
 		"",
 		m.styles.SideLabel.Render("SPEED"),
 		m.val(fmt.Sprintf("ttft %s", snap.TTFT.Round(time.Millisecond)), width),
@@ -1739,11 +1748,7 @@ func (m *Model) renderItem(i int) string {
 			BorderForeground(lipgloss.Color(m.theme.Border)).Padding(0, 1).Width(w - 4).
 			Render(m.styles.Accent.Bold(true).Render("system") + "\n" + it.text)
 	case "error":
-		title, cause, action := classifyError(it.text)
-		body := m.styles.Assistant.Width(w-4).Render(truncate(cause, 400)) +
-			"\n\n" + m.styles.Muted.Render("Suggested action") +
-			"\n" + m.styles.Accent.Width(w-4).Render(action)
-		return m.withBar(m.theme.Error, title, body)
+		return m.renderError(it.text, w)
 	case "tool":
 		return m.renderTool(it, w, i == m.selectedTool)
 	case "review":
@@ -1779,25 +1784,6 @@ func (m *Model) renderComparison(it chatItem, width int) string {
 		b.WriteString(m.styles.Muted.Render("no results") + "\n")
 	}
 	return m.styles.Palette.Width(width - 4).Render(strings.TrimRight(b.String(), "\n"))
-}
-
-// isModelNotFound distinguishes a model failure from an endpoint failure.
-func isModelNotFound(text string) bool {
-	low := strings.ToLower(text)
-	return strings.Contains(low, "model") && (strings.Contains(low, "404") || strings.Contains(low, "not found"))
-}
-
-// withBar renders a turn with a colored left bar on every line.
-func (m *Model) withBar(barColor, label, body string) string {
-	bar := lipgloss.NewStyle().Foreground(lipgloss.Color(barColor)).Render("▌ ")
-	var b strings.Builder
-	if label != "" {
-		b.WriteString(bar + lipgloss.NewStyle().Foreground(lipgloss.Color(barColor)).Bold(true).Render(label) + "\n")
-	}
-	for _, line := range strings.Split(strings.TrimRight(body, "\n"), "\n") {
-		b.WriteString(bar + line + "\n")
-	}
-	return strings.TrimRight(b.String(), "\n")
 }
 
 // classifyError turns a raw failure into a title, cause, and action.
