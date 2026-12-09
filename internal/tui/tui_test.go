@@ -1160,3 +1160,38 @@ func TestComposerCompactSingleHintLine(t *testing.T) {
 		t.Fatalf("composer did not shrink after send: %d", h)
 	}
 }
+
+func TestActivityIsLiveAndSingleSourced(t *testing.T) {
+	m, _ := testModel(t)
+	m.streaming = true
+	m.runActive = true
+	m.runStart = time.Now().Add(-5 * time.Second)
+	m.lastEventAt = time.Now()
+	m.items = []chatItem{{kind: "status", text: "FROZEN"}}
+	m.statusIdx = 0
+
+	first := m.activityText()
+	if !strings.Contains(first, "5s") {
+		t.Fatalf("first elapsed: %q", first)
+	}
+	// Later frames (ticks) must recompute elapsed, not reuse a stored string.
+	m.runStart = time.Now().Add(-12 * time.Second)
+	second := m.activityText()
+	if first == second || !strings.Contains(second, "12s") {
+		t.Fatalf("elapsed did not advance: %q -> %q", first, second)
+	}
+	// The transcript row renders the same live source, never its stored text.
+	if v := m.View(); strings.Contains(v, "FROZEN") {
+		t.Fatal("chat status row rendered a frozen string")
+	}
+	// Heartbeat when nothing arrives for a while.
+	m.lastEventAt = time.Now().Add(-30 * time.Second)
+	if hb := m.activityText(); !strings.Contains(hb, "Still waiting") {
+		t.Fatalf("heartbeat missing: %q", hb)
+	}
+	// Real tool phases take precedence.
+	m.currentTool = "read_file"
+	if tool := m.activityText(); !strings.Contains(tool, "Running tool: read_file") {
+		t.Fatalf("tool phase: %q", tool)
+	}
+}

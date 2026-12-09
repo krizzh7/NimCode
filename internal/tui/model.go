@@ -121,14 +121,15 @@ type Model struct {
 	panel        string
 	pulse        int
 
-	runActive  bool
-	runStart   time.Time
-	runCommand string
-	runTools   int
-	runIn      int
-	runOut     int
-	runs       []runStat
-	memMB      int64
+	runActive   bool
+	runStart    time.Time
+	runCommand  string
+	lastEventAt time.Time
+	runTools    int
+	runIn       int
+	runOut      int
+	runs        []runStat
+	memMB       int64
 }
 
 type agentEventMsg agent.Event
@@ -204,6 +205,7 @@ func (m *Model) Init() tea.Cmd {
 		m.gitInfoCmd(),
 		m.memoryCountsCmd(),
 		m.updateCheckCmd(),
+		tea.ClearScreen,
 		tickCmd(),
 	)
 }
@@ -271,7 +273,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.ready = true
 		m.layout()
 		m.renderItems()
-		return m, nil
+		return m, tea.ClearScreen
 
 	case tickMsg:
 		m.pulse++
@@ -510,7 +512,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "ctrl+c":
 		if m.streaming && m.cancel != nil {
 			m.cancel()
-			m.state = "cancelling"
+			m.state = "interrupted"
 			return m, nil
 		}
 		return m, tea.Quit
@@ -824,6 +826,8 @@ func (m *Model) startRun(run func(context.Context, func(agent.Event)) error) tea
 	m.runFinishing = false
 	m.lastError = false
 	m.state = "reasoning"
+	m.activity = nil
+	m.lastEventAt = time.Now()
 	m.items = append(m.items, chatItem{kind: "status", text: "Working…", at: time.Now()})
 	m.statusIdx = len(m.items) - 1
 	m.renderItems()
@@ -841,6 +845,7 @@ func (m *Model) startRun(run func(context.Context, func(agent.Event)) error) tea
 }
 
 func (m *Model) handleAgentEvent(ev agent.Event) tea.Cmd {
+	m.lastEventAt = time.Now()
 	switch ev.Kind {
 	case agent.EventText:
 		if m.statusIdx >= 0 && m.statusIdx < len(m.items) && m.items[m.statusIdx].kind == "status" {
@@ -1439,21 +1444,22 @@ func (m *Model) activityText() string {
 	if m.runActive {
 		elapsed = time.Since(m.runStart)
 	}
-	verbs := []string{"Working", "Elucidating", "Coding", "Pondering", "Reasoning", "Cooking", "Analyzing", "Compiling thoughts"}
-	label := verbs[int(elapsed/(2*time.Second))%len(verbs)] + "…"
-	switch m.state {
-	case "", "idle", "reasoning", "done":
-	default:
-		label = m.state
-	}
 	icon := m.spinner.View()
-	if m.currentTool != "" {
-		label = "Running tool: " + m.currentTool + "…"
-		icon = "⚙"
-	}
-	if m.approval != nil {
-		label = "Awaiting approval…"
-		icon = "⏸"
+	label := ""
+	switch {
+	case m.approval != nil:
+		icon, label = "⏸", "Awaiting approval…"
+	case m.currentTool != "":
+		icon, label = "⚙", "Running tool: "+m.currentTool+"…"
+	case m.state != "" && m.state != "idle" && m.state != "reasoning" && m.state != "done":
+		label = m.state + "…"
+	case !m.lastEventAt.IsZero() && time.Since(m.lastEventAt) > 15*time.Second:
+		label = fmt.Sprintf("Still waiting for the model… (%s since the last event)", time.Since(m.lastEventAt).Round(time.Second))
+	case m.runOut > 0:
+		label = fmt.Sprintf("Writing… (↓ %d tokens)", m.runOut)
+	default:
+		verbs := []string{"Working", "Elucidating", "Coding", "Pondering", "Reasoning", "Cooking", "Analyzing", "Compiling thoughts"}
+		label = verbs[int(elapsed/(2*time.Second))%len(verbs)] + "…"
 	}
 	return fmt.Sprintf("%s %s (%s · ↓ %d tokens · esc to interrupt)", icon, label, elapsed.Round(time.Second), m.runOut)
 }
@@ -1523,7 +1529,13 @@ func (m *Model) sidebarView(width, height int) string {
 		m.val(fmt.Sprintf("%d confirmed · %d proposed", m.memoryConfirmed, m.memoryProposed), width),
 		"",
 		m.styles.SideLabel.Render("TOKENS"),
-		m.val(fmt.Sprintf("in %d  out %d", m.usageIn, m.usageOut), width),
+		m.val(fmt.Sprintf("session in %d  out %d", m.usageIn, m.usageOut), width),
+		m.val(func() string {
+			if m.runActive {
+				return fmt.Sprintf("run in %d  out %d", m.runIn, m.runOut)
+			}
+			return "run: idle"
+		}(), width),
 		m.styles.SideLabel.Render("CONTEXT"),
 		m.val(contextUsage(snap.ContextTokens, snap.ContextCapacity), width),
 		contextGauge(m, snap.ContextTokens, snap.ContextCapacity),
@@ -1648,7 +1660,7 @@ func (m *Model) renderItem(i int) string {
 		}
 		return renderMarkdown(it.text, w-2, m.theme.Glamour)
 	case "status":
-		return m.styles.Accent.Render(m.spinner.View()+" ") + m.styles.Muted.Width(w).Render(it.text)
+		return m.styles.Accent.Render(m.spinner.View()+" ") + m.styles.Muted.Width(w).Render(m.activityText())
 	case "status-done":
 		return m.styles.Muted.Width(w).Render(it.text)
 	case "notice":
